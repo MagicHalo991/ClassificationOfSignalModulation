@@ -14,7 +14,7 @@ from scipy import ndimage
 
 from source import config
 from source.transforms import (TRANSFORMS, constellation, iq_density, normalize_power,
-                               scalogram_db, spectrogram_db, symbol_phase)
+                               scalogram, scalogram_db, spectrogram_db, symbol_phase)
 
 N = config.SIGNAL_LEN
 SPS = config.SAMPLES_PER_SYMBOL
@@ -229,14 +229,24 @@ def test_spectrogram_noise_flat():
 
 
 def test_spectrogram_edge_columns():
-    """Известный артефакт: дополнение отражением делает крайние столбцы ярче при высоком SNR."""
+    """Без дополнения по краям крайние столбцы не ярче середины (раньше отражение давало артефакт)."""
     rng = np.random.default_rng(RNG_SEED)
     excess = []
     for _ in range(20):
         z, _ = modulate("QPSK", rng, snr_db=30)
         s = spectrogram_db(z)[:16]                  # вне полосы сигнала
         excess.append(s[:, [0, 63]].mean() - s[:, 8:56].mean())
-    return f"ИНФО: крайние столбцы вне полосы ярче середины на {np.mean(excess):.1f} дБ при SNR 30 дБ"
+    assert abs(np.mean(excess)) < 1.0, np.mean(excess)
+    return f"крайние столбцы вне полосы отличаются от середины на {np.mean(excess):+.2f} дБ при SNR 30 дБ"
+
+
+def test_spectrogram_frames_inside_signal():
+    from source.transforms import _frame_starts
+    st = _frame_starts(N)
+    assert len(st) == config.IMG_SIZE and st[0] == 0 and st[-1] == N - config.STFT_WINDOW
+    assert np.all(np.diff(st) > 0)
+    d = np.diff(st)
+    return f"64 окна внутри сигнала: начала {st[0]}..{st[-1]}, шаг {d.min()}..{d.max()}"
 
 
 # ---------------------------------------------------------------- скалограмма
@@ -373,8 +383,39 @@ def test_speed():
     return "время на сигнал: " + ", ".join(out)
 
 
+def test_scalogram_edge_columns():
+    """Крайние столбцы скалограммы не отличаются от середины (раньше обрыв сигнала давал +11…14 дБ)."""
+    worst = []
+    for snr in (30, -10):
+        rng = np.random.default_rng(RNG_SEED)
+        rows = []
+        for _ in range(20):
+            z, _ = modulate("QPSK", rng, snr_db=snr)
+            s = scalogram_db(z)
+            rows.append(s[:, [0, 63]].mean(axis=1) - s[:, 8:56].mean(axis=1))
+        bands = np.mean(rows, axis=0).reshape(4, 16).mean(axis=1)   # 4 полосы по 16 строк
+        assert np.all(np.abs(bands) < 1.5), (snr, bands)
+        worst.append(f"SNR {snr:+d} дБ: {' / '.join(f'{b:+.1f}' for b in bands)}")
+    return "край минус середина по полосам строк (сверху вниз), дБ — " + "; ".join(worst)
+
+
+def test_scalogram_deterministic():
+    from source.transforms import ar_extend
+    rng = np.random.default_rng(RNG_SEED)
+    z, _ = modulate("16QAM", rng, snr_db=5)
+    assert np.array_equal(scalogram(z), scalogram(z.copy()))
+    zz = ar_extend(z, config.CWT_PAD)
+    assert len(zz) == N + 2 * config.CWT_PAD and np.allclose(zz[config.CWT_PAD:-config.CWT_PAD], z)
+    p_ext = np.mean(np.abs(zz[:config.CWT_PAD]) ** 2) / np.mean(np.abs(z) ** 2)
+    assert 0.5 < p_ext < 2.0, p_ext
+    return f"одинаковый вход — одинаковое изображение; мощность AR-продолжения / сигнала = {p_ext:.2f}"
+
+
 # ---------------------------------------------------------------- запуск
 def main():
+    # В консоли Windows (cp1251) символы вроде «≤» иначе ломают вывод и тест считается упавшим
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     tests = [(n, f) for n, f in globals().items() if n.startswith("test_") and callable(f)]
     failed = 0
     for name, fn in tests:

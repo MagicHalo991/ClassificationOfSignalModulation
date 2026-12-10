@@ -28,7 +28,7 @@ SNRS = tuple(range(-20, 31, 2))  # 26 уровней, дБ
 SIGNAL_LEN = 1024
 
 # ---------------------------------------------------------------- разбиение
-SAMPLES_PER_CELL = 256              # сигналов на пару (класс, SNR)
+SAMPLES_PER_CELL = 1024             # сигналов на пару (класс, SNR)
 SPLIT_FRACTIONS = (0.70, 0.15, 0.15)  # train / val / test
 SEED = 42
 
@@ -39,15 +39,50 @@ EXTRA_REPRESENTATIONS = ("iq_density",)                          # вспомо�
 ALL_REPRESENTATIONS = REPRESENTATIONS + EXTRA_REPRESENTATIONS
 
 # Спектрограмма
+# 64 окна по STFT_WINDOW отсчётов, расставленные равномерно внутри сигнала, без дополнения
 STFT_WINDOW = 64
-STFT_HOP = 16
 
 # Скалограмма
 CWT_WAVELET = "cmor1.5-1.0"
 CWT_SCALE_MIN = 2.0
 CWT_SCALE_MAX = 64.0
+# Против краевого эффекта сигнал перед CWT продолжается в обе стороны на CWT_PAD отсчётов
+# авторегрессией порядка CWT_AR_ORDER (после CWT продолжение отрезается).
+# Огибающая cmor1.5 на масштабе 64 имеет σ ≈ 40 отсчётов, 256 — с большим запасом.
+CWT_PAD = 256
+CWT_AR_ORDER = 32
 
 # Диаграмма созвездия и плотность I/Q: квадрат [-CONST_RANGE, CONST_RANGE]
 CONST_RANGE = 2.5
 # Отсчётов на символ в RadioML 2018.01A: созвездие строится по каждому 8-му отсчёту
 SAMPLES_PER_SYMBOL = 8
+
+# ---------------------------------------------------------------- модели и обучение (см. docs/models.md)
+IQ_CACHE = CACHE_DIR / "iq_raw.npy"   # исходные I/Q, float16 (N, 2, 1024), мощность нормирована
+
+# Входы моделей на изображениях: имя модели -> каналы (представления из кэша)
+MODEL_INPUTS = {
+    "spectrogram": ("spectrogram",),
+    "scalogram": ("scalogram",),
+    "constellation": ("constellation", "iq_density"),   # общие оси I/Q -> два канала одной картинки
+    "constellation_1ch": ("constellation",),            # абляция: без канала плотности I/Q
+}
+IQ_MODEL = "iq_raw"                                     # эталон: 1D CNN на исходных I/Q
+FUSION_BRANCHES = ("spectrogram", "scalogram", "constellation")
+ALL_MODELS = tuple(MODEL_INPUTS) + (IQ_MODEL, "fusion")
+
+WIDTHS = (32, 64, 128, 256)     # каналы четырёх стадий ResNet
+IQ_KERNEL = 7                   # длина свёрток 1D-сети (символ = 8 отсчётов)
+DROPOUT = 0.3
+
+BATCH_SIZE = 512
+EPOCHS = 30
+LR = 2e-3                       # пиковый шаг обучения (после разогрева)
+WARMUP_EPOCHS = 1
+WEIGHT_DECAY = 5e-4             # кроме BatchNorm и смещений
+LABEL_SMOOTHING = 0.05
+SEEDS = (0, 1, 2)
+
+FUSION_HEAD_EPOCHS = 3          # сначала учится только голова, ветви заморожены
+FUSION_FULL_EPOCHS = 10         # затем вся сеть
+FUSION_LR = 3e-4

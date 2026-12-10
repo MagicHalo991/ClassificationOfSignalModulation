@@ -9,6 +9,8 @@
 
 import numpy as np
 import pywt
+import scipy.linalg
+import scipy.signal
 
 from source import config
 
@@ -51,20 +53,26 @@ def _check_signal(z):
 _HANN = np.hanning(config.STFT_WINDOW + 1)[:-1]  # периодическое окно Ханна
 
 
-def spectrogram_db(z):
-    """Спектрограмма в дБ (float, до перевода в uint8): STFT, окно Ханна 64, шаг 16.
+def _frame_starts(n):
+    """Начала IMG_SIZE окон STFT, равномерно от 0 до n - STFT_WINDOW."""
+    return np.round(np.linspace(0, n - config.STFT_WINDOW, config.IMG_SIZE)).astype(np.int64)
 
-    Сигнал дополняется отражением по краям так, чтобы получилось ровно IMG_SIZE окон.
+
+def spectrogram_db(z):
+    """Спектрограмма в дБ (float, до перевода в uint8): STFT, окно Ханна 64.
+
+    IMG_SIZE окон по STFT_WINDOW отсчётов расставлены равномерно внутри сигнала:
+    первое начинается с отсчёта 0, последнее кончается последним отсчётом
+    (для 1024 отсчётов шаг ≈ 15.2). Дополнения по краям нет, поэтому крайние
+    столбцы считаются по настоящим данным, как и остальные.
     Строки — частота (положительные частоты сверху), столбцы — время.
     """
     z = normalize_power(_check_signal(z))
-    win, hop, n_frames = config.STFT_WINDOW, config.STFT_HOP, config.IMG_SIZE
-    total = (n_frames - 1) * hop + win          # нужная длина после дополнения
-    pad = total - len(z)
-    if pad < 0:
-        raise ValueError(f"сигнал длиннее {total} отсчётов не помещается в {n_frames} окон")
-    zp = np.pad(z, (pad // 2, pad - pad // 2), mode="reflect")
-    frames = np.lib.stride_tricks.sliding_window_view(zp, win)[::hop]   # (n_frames, win)
+    win, n_frames = config.STFT_WINDOW, config.IMG_SIZE
+    if len(z) < win:
+        raise ValueError(f"сигнал короче окна STFT ({len(z)} < {win})")
+    starts = _frame_starts(len(z))
+    frames = np.lib.stride_tricks.sliding_window_view(z, win)[starts]  # (n_frames, win)
     spec = np.fft.fftshift(np.fft.fft(frames * _HANN, axis=1), axes=1)  # частоты по возрастанию
     power_db = 10.0 * np.log10(np.abs(spec) ** 2 + _EPS)
     img = power_db.T[::-1]                      # частота по строкам, положительные сверху
@@ -82,16 +90,55 @@ def spectrogram(z):
 _SCALES = np.geomspace(config.CWT_SCALE_MIN, config.CWT_SCALE_MAX, config.IMG_SIZE)
 
 
+def _ar_forward(x, pad, order):
+    """Продолжить x вперёд на pad отсчётов: AR(order) по Юлу–Уокеру, возбуждённая остатками.
+
+    Возбуждение нужно, чтобы продолжение имело ту же мощность и спектр, что и сигнал
+    (чистое предсказание шума затухает к нулю, и края темнеют). Берутся собственные
+    остатки предсказания сигнала в обратном порядке: они почти белые и, в отличие от
+    внешнего шума, поворачиваются, сопрягаются и масштабируются вместе с сигналом —
+    скалограмма остаётся инвариантной к фазе и симметричной по знаку частоты.
+    """
+    n = len(x)
+    r = np.array([np.vdot(x[:n - k], x[k:]) for k in range(order + 1)]) / n  # r[k] = E[x*(t) x(t+k)]
+    if r[0].real <= _EPS:
+        return np.zeros(pad, complex)
+    r[0] *= 1.0 + 1e-6                          # регуляризация: тон даёт почти вырожденную систему
+    a = scipy.linalg.solve_toeplitz((r[:order], r[:order].conj()), r[1:])  # x(t) ≈ Σ a_k x(t-k)
+    den = np.concatenate([[1.0], -a])
+    err = scipy.signal.lfilter(den, [1.0], x)[order:][::-1]   # остатки, с конца к началу
+    drive = np.resize(err, pad)                 # если pad длиннее — повторяются
+    zi = scipy.signal.lfiltic([1.0], den, x[::-1][:order])  # начальное состояние — хвост сигнала
+    return scipy.signal.lfilter([1.0], den, drive, zi=zi)[0]
+
+
+def ar_extend(z, pad, order=None):
+    """Сигнал длиной N + 2*pad: z, продолженный авторегрессией влево и вправо (детерминированно)."""
+    order = config.CWT_AR_ORDER if order is None else order
+    x = np.asarray(z, complex)
+    if len(x) <= 2 * order:
+        raise ValueError(f"сигнал слишком короткий для AR({order}): {len(x)} отсчётов")
+    left = _ar_forward(x[::-1], pad, order)[::-1]
+    right = _ar_forward(x, pad, order)
+    return np.concatenate([left, x, right])
+
+
 def scalogram_db(z):
     """Скалограмма в дБ (float, до перевода в uint8): CWT (комплексный Морле) отдельно для I и Q, мощности складываются.
 
     64 масштаба в геометрической прогрессии (малые масштабы = высокие частоты — сверху),
     усреднение по времени блоками до ширины 64, мощность в дБ.
+
+    Перед CWT сигнал продолжается в обе стороны на CWT_PAD отсчётов (см. ar_extend),
+    после — продолжение отрезается. Без этого обрыв сигнала на краях давал широкополосный
+    всплеск: при SNR 30 дБ крайние столбцы были ярче середины на 11–14 дБ.
     """
     z = normalize_power(_check_signal(z))
-    iq = np.stack([z.real, z.imag])             # (2, N)
-    coefs, _ = pywt.cwt(iq, _SCALES, config.CWT_WAVELET, method="fft", axis=-1)  # (S, 2, N)
-    power = (np.abs(coefs) ** 2).sum(axis=1)    # (S, N): I и Q вместе
+    n, pad = len(z), config.CWT_PAD
+    zz = ar_extend(z, pad)
+    iq = np.stack([zz.real, zz.imag])           # (2, N + 2*pad)
+    coefs, _ = pywt.cwt(iq, _SCALES, config.CWT_WAVELET, method="fft", axis=-1)  # (S, 2, N + 2*pad)
+    power = (np.abs(coefs[..., pad:pad + n]) ** 2).sum(axis=1)  # (S, N): I и Q вместе, без продолжения
     n = power.shape[1]
     block = n // config.IMG_SIZE
     if block * config.IMG_SIZE != n:
