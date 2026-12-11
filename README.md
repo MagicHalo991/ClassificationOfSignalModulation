@@ -45,6 +45,26 @@ kaggle datasets download pinxau1000/radioml2018 -p data/raw
 Внимание: порядок классов — по `classes-fixed.json`, а не по `classes.txt`
 (в `classes.txt` он неверный). Список классов задан в `source/config.py`.
 
+## Приложение
+
+```powershell
+py main.py
+```
+
+Две вкладки:
+
+- **Сигнал и классификация.** Сигнал из тестовой части RadioML (модуляция, SNR, номер сигнала)
+  или из генератора (модуляция, SNR, сдвиг частоты и фазы, seed, вид аналоговых сигналов).
+  Спектрограмма, скалограмма, созвездие и плотность I/Q рядом, сигнал во времени; ответы пяти
+  моделей (три базовые, объединённая, эталон на I/Q): класс, уверенность, второй вариант,
+  точность модели на test при этом SNR, время работы; вероятности всех классов у всех моделей;
+  общий вывод с предупреждениями. Ползунок SNR обновляет всё сразу (~55 мс на сигнал на GPU).
+- **Итоги исследования.** Точность от SNR для всех моделей, таблица accuracy и macro F1,
+  матрица ошибок с выбором модели и уровня SNR.
+
+Нужны веса в `checkpoints/`; для режима «тестовая часть» — `data/cache/iq_raw.npy` и
+`data/splits/split.npz`; для итогов — `results/evaluation/test/` (`py -m scripts.run_eval --part test`).
+
 ## Запуск скриптов
 
 Все скрипты запускаются из корня проекта как модули:
@@ -60,12 +80,16 @@ py -m scripts.build_cache --rep scalogram --workers 8
 py -m scripts.show_representations          # results/representations.png и representations_snr.png
 py -m scripts.validate_representations      # проверка на настоящих данных -> results/validation/
 py -m scripts.save_docs_images              # иллюстрации для документации -> docs/images/
+py -m scripts.run_train --queue             # обучение всех моделей (docs/models.md)
+py -m scripts.run_eval --part test --analyze-only   # метрики и графики оценки -> results/evaluation/test/
+py -m scripts.validate_generator            # сходство генератора с датасетом по моделям (docs/generator.md)
 ```
 
 ## Тесты
 
 ```powershell
-py -m tests.test_transforms                 # 20 тестов преобразований на синтетических сигналах
+py -m tests.test_transforms                 # 22 теста преобразований на синтетических сигналах
+py -m tests.test_generator                  # 10 тестов генератора сигналов
 ```
 
 Тесты не требуют датасета: генерируют сигналы с известной частотой, модуляцией, тактовым
@@ -98,13 +122,17 @@ py -m tests.test_transforms                 # 20 тестов преобразо
 ## Структура
 
 ```
-main.py               точка входа приложения (пока пусто)
+main.py               точка входа приложения (py main.py)
 requirements.txt      зависимости
 source/               библиотечный код
   config.py           ВСЕ настройки: пути, классы, SNR, разбиение, параметры преобразований
   transforms.py       сигнал -> изображения 64x64 (спектрограмма, скалограмма, созвездие, плотность I/Q)
   dataset.py          чтение HDF5, разбиение по (класс, SNR), ImageDataset для DataLoader
-  models.py, train.py, evaluate.py, generator.py   — заготовки (пока пусто)
+  models.py           архитектуры сетей
+  train.py            обучение
+  evaluate.py         оценка на test: метрики, ансамбли, TTA, Мак-Немар, графики
+  generator.py        генератор сигналов 24 классов, как в RadioML (docs/generator.md)
+  inference.py        классификация произвольных сигналов обученными ансамблями
 scripts/              запускаемые скрипты (py -m scripts.<имя>)
   check_dataset.py    проверка файла датасета
   make_split.py       построение разбиения
@@ -112,15 +140,21 @@ scripts/              запускаемые скрипты (py -m scripts.<им
   show_representations.py   обзорные картинки представлений
   validate_representations.py   проверка представлений на настоящих данных
   save_docs_images.py       иллюстрации в docs/images
-  run_train.py, run_eval.py                        — заготовки (пока пусто)
-ui/                   графическое приложение (PyQt6, позже)
+  run_train.py, run_eval.py   обучение и оценка моделей
+  validate_generator.py       проверка генератора обученными моделями
+ui/                   графическое приложение (PyQt6 + pyqtgraph)
+  main_window.py      окно с двумя вкладками
+  signal_tab.py       сигнал, представления, ответы моделей, общий вывод
+  results_tab.py      итоги: кривые точности, таблица метрик, матрица ошибок
+  worker.py           расчёты в отдельном потоке (выполняется последний запрос)
+  data.py, widgets.py источники сигналов и итогов; виджеты изображений и тепловых карт
 notebooks/            исследовательские блокноты
 data/raw/             исходный HDF5 (не в git)
 data/cache/           кэш изображений <представление>.npy (не в git)
 data/splits/          split.npz — номера сигналов и части train/val/test
 checkpoints/          веса моделей (не в git)
-tests/                тесты (py -m tests.test_transforms)
+tests/                тесты (py -m tests.test_transforms, py -m tests.test_generator)
 results/              графики и таблицы результатов (validation/ — проверка представлений)
-docs/                 документация: testing.md — отчёт о тестировании, images/ — иллюстрации
+docs/                 документация: status.md — состояние проекта, models.md — модели, testing.md — отчёт о тестировании, generator.md — генератор, images/ — иллюстрации
 resources/            ресурсы приложения
 ```

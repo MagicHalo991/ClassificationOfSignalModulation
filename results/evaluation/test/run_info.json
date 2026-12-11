@@ -1,0 +1,71 @@
+{
+ "part": "test",
+ "runs": {
+  "iq_raw_s0": {
+   "epoch": 29,
+   "val_acc": 0.627091646194458
+  },
+  "iq_raw_s1": {
+   "epoch": 27,
+   "val_acc": 0.6273518204689026
+  },
+  "iq_raw_s2": {
+   "epoch": 30,
+   "val_acc": 0.6263944506645203
+  },
+  "fusion_s0": {
+   "epoch": 2,
+   "val_acc": 0.5681401491165161
+  },
+  "fusion_s1": {
+   "epoch": 3,
+   "val_acc": 0.5687125325202942
+  },
+  "fusion_s2": {
+   "epoch": 3,
+   "val_acc": 0.5687229037284851
+  },
+  "constellation_s0": {
+   "epoch": 26,
+   "val_acc": 0.5198031067848206
+  },
+  "constellation_s1": {
+   "epoch": 28,
+   "val_acc": 0.5187208652496338
+  },
+  "constellation_s2": {
+   "epoch": 26,
+   "val_acc": 0.5192619562149048
+  },
+  "constellation_1ch_s0": {
+   "epoch": 28,
+   "val_acc": 0.48520228266716003
+  },
+  "spectrogram_s0": {
+   "epoch": 30,
+   "val_acc": 0.48410964012145996
+  },
+  "spectrogram_s1": {
+   "epoch": 29,
+   "val_acc": 0.4871274530887604
+  },
+  "spectrogram_s2": {
+   "epoch": 30,
+   "val_acc": 0.49097776412963867
+  },
+  "scalogram_s0": {
+   "epoch": 29,
+   "val_acc": 0.3347797989845276
+  },
+  "scalogram_s1": {
+   "epoch": 30,
+   "val_acc": 0.3356643319129944
+  },
+  "scalogram_s2": {
+   "epoch": 29,
+   "val_acc": 0.3362991213798523
+  }
+ },
+ "started": "2026-12-11 19:03:11",
+ "finished": "2026-12-11 19:10:21"
+}
