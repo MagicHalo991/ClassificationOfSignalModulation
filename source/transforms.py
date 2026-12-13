@@ -50,15 +50,21 @@ def _check_signal(z):
 
 
 # ---------------------------------------------------------------- спектрограмма
-_HANN = np.hanning(config.STFT_WINDOW + 1)[:-1]  # периодическое окно Ханна
+def _hann(win):
+    return np.hanning(win + 1)[:-1]             # периодическое окно Ханна
 
 
-def _frame_starts(n):
-    """Начала IMG_SIZE окон STFT, равномерно от 0 до n - STFT_WINDOW."""
-    return np.round(np.linspace(0, n - config.STFT_WINDOW, config.IMG_SIZE)).astype(np.int64)
+_HANN = _hann(config.STFT_WINDOW)
 
 
-def spectrogram_db(z):
+def _frame_starts(n, n_frames=None, win=None):
+    """Начала n_frames окон STFT длины win, равномерно от 0 до n - win (по умолчанию 64 и 64)."""
+    n_frames = config.IMG_SIZE if n_frames is None else n_frames
+    win = config.STFT_WINDOW if win is None else win
+    return np.round(np.linspace(0, n - win, n_frames)).astype(np.int64)
+
+
+def spectrogram_db(z, size=None):
     """Спектрограмма в дБ (float, до перевода в uint8): STFT, окно Ханна 64.
 
     IMG_SIZE окон по STFT_WINDOW отсчётов расставлены равномерно внутри сигнала:
@@ -66,24 +72,28 @@ def spectrogram_db(z):
     (для 1024 отсчётов шаг ≈ 15.2). Дополнения по краям нет, поэтому крайние
     столбцы считаются по настоящим данным, как и остальные.
     Строки — частота (положительные частоты сверху), столбцы — время.
+
+    size — сторона изображения: окно STFT и число окон равны size (по умолчанию 64;
+    128 — для опыта с разрешением: вдвое тоньше по частоте и вдвое больше окон).
     """
     z = normalize_power(_check_signal(z))
-    win, n_frames = config.STFT_WINDOW, config.IMG_SIZE
+    win = n_frames = config.STFT_WINDOW if size is None else size
     if len(z) < win:
         raise ValueError(f"сигнал короче окна STFT ({len(z)} < {win})")
-    starts = _frame_starts(len(z))
+    starts = _frame_starts(len(z), n_frames, win)
     frames = np.lib.stride_tricks.sliding_window_view(z, win)[starts]  # (n_frames, win)
-    spec = np.fft.fftshift(np.fft.fft(frames * _HANN, axis=1), axes=1)  # частоты по возрастанию
+    hann = _HANN if win == config.STFT_WINDOW else _hann(win)
+    spec = np.fft.fftshift(np.fft.fft(frames * hann, axis=1), axes=1)  # частоты по возрастанию
     power_db = 10.0 * np.log10(np.abs(spec) ** 2 + _EPS)
     img = power_db.T[::-1]                      # частота по строкам, положительные сверху
-    if img.shape[0] != config.IMG_SIZE:
+    if size is None and img.shape[0] != config.IMG_SIZE:
         raise ValueError("STFT_WINDOW должен совпадать с IMG_SIZE")
     return img
 
 
-def spectrogram(z):
-    """Спектрограмма uint8 64x64 (см. spectrogram_db)."""
-    return to_uint8(spectrogram_db(z))
+def spectrogram(z, size=None):
+    """Спектрограмма uint8 64x64 (или size x size; см. spectrogram_db)."""
+    return to_uint8(spectrogram_db(z, size))
 
 
 # ---------------------------------------------------------------- скалограмма
@@ -153,13 +163,13 @@ def scalogram(z):
 
 
 # ---------------------------------------------------------------- созвездие
-def _iq_histogram(points):
-    """2D-гистограмма точек I/Q в квадрате [-R, R], log1p, uint8.
+def _iq_histogram(points, size=None):
+    """2D-гистограмма точек I/Q в квадрате [-R, R], log1p, uint8, size x size (по умолчанию 64).
 
     Столбцы — I (слева направо), строки — Q (ось Q направлена вверх).
     """
     r = config.CONST_RANGE
-    hist, _, _ = np.histogram2d(points.real, points.imag, bins=config.IMG_SIZE,
+    hist, _, _ = np.histogram2d(points.real, points.imag, bins=config.IMG_SIZE if size is None else size,
                                 range=[[-r, r], [-r, r]])
     img = hist.T[::-1]                          # hist[i_bin, q_bin] -> строки Q сверху вниз
     return to_uint8(np.log1p(img))
@@ -176,20 +186,21 @@ def symbol_phase(z, sps=None):
     return int(np.argmax(power))
 
 
-def constellation(z):
+def constellation(z, size=None):
     """Диаграмма созвездия: по одному отсчёту на символ.
 
     После нормировки мощности берутся отсчёты z[k::SAMPLES_PER_SYMBOL] со сдвигом k
-    максимальной средней мощности (1024 / 8 = 128 точек), строится гистограмма 64x64.
+    максимальной средней мощности (1024 / 8 = 128 точек), строится гистограмма 64x64
+    (или size x size).
     """
     z = normalize_power(_check_signal(z))
     k = symbol_phase(z)
-    return _iq_histogram(z[k::config.SAMPLES_PER_SYMBOL])
+    return _iq_histogram(z[k::config.SAMPLES_PER_SYMBOL], size)
 
 
-def iq_density(z):
+def iq_density(z, size=None):
     """Плотность I/Q: гистограмма по всем отсчётам сигнала (вместе с переходами между символами)."""
-    return _iq_histogram(normalize_power(_check_signal(z)))
+    return _iq_histogram(normalize_power(_check_signal(z)), size)
 
 
 # ---------------------------------------------------------------- реестр
@@ -200,6 +211,23 @@ TRANSFORMS = {
     "iq_density": iq_density,
 }
 assert tuple(TRANSFORMS) == config.ALL_REPRESENTATIONS
+
+
+def _hires(fn):
+    def f(z):
+        return fn(z, config.HIRES_SIZE)
+    f.__name__ = f"{fn.__name__}{config.HIRES_SUFFIX}"
+    f.__doc__ = f"{fn.__name__} на сетке {config.HIRES_SIZE}x{config.HIRES_SIZE} (опыт с разрешением)."
+    return f
+
+
+# Опыт с разрешением 128x128 — отдельно от TRANSFORMS, чтобы не менять основной набор
+HIRES_TRANSFORMS = {name: _hires(TRANSFORMS[config.rep_base(name)]) for name in config.HIRES_REPRESENTATIONS}
+
+
+def get_transform(name):
+    """Функция-представление по имени, включая варианты 128x128."""
+    return TRANSFORMS[name] if name in TRANSFORMS else HIRES_TRANSFORMS[name]
 
 
 def all_representations(z, names=None):

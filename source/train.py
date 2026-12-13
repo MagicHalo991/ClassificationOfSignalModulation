@@ -2,13 +2,20 @@
 
 Данные части (train/val) целиком загружаются в память: в видеокарту, если помещаются,
 иначе в оперативную. Пакеты собираются индексами, аугментации выполняются на GPU.
-Сохраняется лучшая по точности на val эпоха: checkpoints/<модель>_s<seed>.pt,
+Сохраняется лучшая по точности на val эпоха: checkpoints/<модель>_s<seed>.pt
+(для моделей из config.EMA_MODELS — скользящее среднее весов, проверяется на val оно же),
 история — results/training/<модель>_s<seed>/history.json.
 """
 
+import copy
 import json
 import math
+import os
 import time
+
+# Меньше дробления видеопамяти: без этого на 128x128 с 3-й эпохи занималось ~16 ГБ из 16
+# и часть уходила в общую память (замедление до 11 раз). Должно стоять до первого обращения к CUDA.
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
 import numpy as np
 import torch
@@ -33,12 +40,13 @@ def input_groups(name):
 
 
 def _load_group(kind, channels, positions):
-    """Массив группы для заданных строк кэша: uint8 (n, C, 64, 64) или float16 (n, 2, 1024)."""
+    """Массив группы для заданных строк кэша: uint8 (n, C, H, W) или float16 (n, 2, 1024)."""
     if kind == "iq":
         arr = np.load(config.IQ_CACHE, mmap_mode="r")
         return torch.from_numpy(np.ascontiguousarray(arr[positions]))
     arrays = [np.load(config.CACHE_DIR / f"{c}.npy", mmap_mode="r") for c in channels]
-    out = np.empty((len(positions), len(channels), config.IMG_SIZE, config.IMG_SIZE), np.uint8)
+    size = config.rep_size(channels[0])
+    out = np.empty((len(positions), len(channels), size, size), np.uint8)
     for i, a in enumerate(arrays):
         out[:, i] = a[positions]
     return torch.from_numpy(out)
@@ -71,7 +79,7 @@ class PartData:
 
 
 def data_bytes(name, n):
-    per = sum((2 * config.SIGNAL_LEN * 2) if kind == "iq" else len(ch) * config.IMG_SIZE ** 2
+    per = sum((2 * config.SIGNAL_LEN * 2) if kind == "iq" else len(ch) * config.rep_size(ch[0]) ** 2
               for kind, ch in input_groups(name))
     return per * n
 
@@ -124,7 +132,7 @@ def augment(x, channels):
         c, s = torch.cos(phi), torch.sin(phi)
         i, q = x[:, 0], x[:, 1]
         return torch.stack([i * c - q * s, i * s + q * c], dim=1)
-    if channels[0] in ("constellation", "iq_density"):
+    if config.rep_base(channels[0]) in ("constellation", "iq_density"):
         # поворот на k * 90 градусов (сетка гистограммы симметрична — поворот точный)
         k = torch.randint(0, 4, (n,), device=dev)
         out = x.clone()
@@ -194,7 +202,7 @@ def _tta_views(xs, groups):
                     c, s = [(0, 1), (-1, 0), (0, -1)][r - 1]
                     x = torch.stack([i * c - q * s, i * s + q * c], 1)
                     changed = True
-            elif ch[0] in ("constellation", "iq_density"):
+            elif config.rep_base(ch[0]) in ("constellation", "iq_density"):
                 if r <= 3:
                     x = torch.rot90(x, r, dims=(2, 3))
                     changed = True
@@ -213,6 +221,42 @@ def evaluate_logits(logits, data):
     by_snr = {int(s): correct[snr == s].mean().item() for s in config.SNRS}
     loss = F.nll_loss(logits, y).item()
     return correct.mean().item(), loss, by_snr
+
+
+@torch.no_grad()
+def ema_update(ema, model, step, decay):
+    """Скользящее среднее весов и буферов BatchNorm; в начале обучения горизонт короче."""
+    d = min(decay, (1 + step) / (10 + step))
+    e_p = [p for p in ema.parameters()]
+    m_p = [p.detach() for p in model.parameters()]
+    torch._foreach_lerp_(e_p, m_p, 1 - d)
+    for eb, mb in zip(ema.buffers(), model.buffers()):
+        if eb.dtype.is_floating_point:
+            eb.lerp_(mb, 1 - d)
+        else:
+            eb.copy_(mb)
+
+
+@torch.no_grad()
+def recalibrate_bn(model, data, norms, dev, n_batches, bs, channels_last, seed=0):
+    """Копия модели с точными статистиками BatchNorm по n_batches пакетам train (без аугментаций)."""
+    m = copy.deepcopy(model)
+    bns = [x for x in m.modules() if isinstance(x, nn.modules.batchnorm._BatchNorm)]
+    for b in bns:
+        b.reset_running_stats()
+        b.momentum = None                      # накопительное среднее, а не скользящее
+    m.train()
+    g = torch.Generator(device=data.device).manual_seed(seed)
+    perm = torch.randperm(len(data), device=data.device, generator=g)
+    for k in range(n_batches):
+        xs, _, _ = data.batch(perm[k * bs:(k + 1) * bs], dev)
+        inp = [normalize(x, kind, *norms[i]) for i, (x, (kind, _)) in enumerate(zip(xs, data.groups))]
+        if channels_last:
+            inp = [x.contiguous(memory_format=torch.channels_last) for x in inp]
+        with torch.autocast("cuda", dtype=torch.bfloat16, enabled=dev.type == "cuda"):
+            m(inp if len(inp) > 1 else inp[0])
+    m.eval()
+    return m
 
 
 def run_name(name, seed, fraction=1.0):
@@ -249,8 +293,15 @@ def train(name, seed=0, epochs=None, fraction=1.0, log=print):
             phases = [(1, phases[0][1], True), (epochs, phases[1][1], False)]
     else:
         phases = [(config.EPOCHS if epochs is None else epochs, config.LR, False)]
-    if dev.type == "cuda" and name != config.IQ_MODEL:
+    cl = dev.type == "cuda" and name != config.IQ_MODEL
+    if cl:
         model = model.to(memory_format=torch.channels_last)
+    ema = None
+    if name in config.EMA_MODELS:
+        ema = copy.deepcopy(model).eval()
+        for p in ema.parameters():
+            p.requires_grad_(False)
+    step = 0
 
     lossf = nn.CrossEntropyLoss(label_smoothing=config.LABEL_SMOOTHING)
     bs = config.BATCH_SIZE
@@ -286,14 +337,28 @@ def train(name, seed=0, epochs=None, fraction=1.0, log=print):
                 loss.backward()
                 opt.step()
                 sched.step()
+                if ema is not None:
+                    ema_update(ema, model, step, config.EMA_DECAY)
+                step += 1
                 tot_loss += loss.detach() * len(y)
                 tot_ok += (logits.argmax(1) == y).sum()
             train_loss, train_acc = tot_loss.item() / len(tr), tot_ok.item() / len(tr)
             val_acc, val_loss, by_snr = evaluate_logits(predict(model, va, norms, dev), va)
+            extra = {}
+            if ema is not None:
+                # в журнал: исходные веса как есть и с пересчитанным BatchNorm; сохраняется EMA
+                recal = recalibrate_bn(model, tr, norms, dev, config.BN_RECAL_BATCHES, bs, cl, seed)
+                r_acc, r_loss, _ = evaluate_logits(predict(recal, va, norms, dev), va)
+                del recal
+                extra = {"raw_val_acc": val_acc, "raw_val_loss": val_loss,
+                         "recal_val_acc": r_acc, "recal_val_loss": r_loss}
+                val_acc, val_loss, by_snr = evaluate_logits(predict(ema, va, norms, dev), va)
+            if dev.type == "cuda":
+                torch.cuda.empty_cache()        # иначе к 3-й эпохе занято ~16 ГБ из 16 (13 декабря)
             epoch_total += 1
             rec = {"epoch": epoch_total, "lr": lr, "frozen": freeze, "train_loss": train_loss,
                    "train_acc": train_acc, "val_loss": val_loss, "val_acc": val_acc,
-                   "val_by_snr": by_snr, "seconds": time.time() - te}
+                   "val_by_snr": by_snr, "seconds": time.time() - te, **extra}
             history["epochs"].append(rec)
             hi = np.mean([v for k, v in by_snr.items() if k >= 10])
             mark = ""
@@ -302,10 +367,14 @@ def train(name, seed=0, epochs=None, fraction=1.0, log=print):
                 mark = " *"
                 torch.save({"model": name, "seed": seed, "fraction": fraction, "epoch": epoch_total,
                             "val_acc": val_acc, "norms": norms, "groups": tr.groups,
-                            "state_dict": model.state_dict()}, ckpt_path)
+                            "ema": ema is not None,
+                            "state_dict": (ema if ema is not None else model).state_dict()}, ckpt_path)
             log(f"[{tag}] эпоха {epoch_total:2d}: train {train_loss:.3f}/{train_acc * 100:5.1f}%  "
                 f"val {val_loss:.3f}/{val_acc * 100:5.1f}%  val SNR≥10 {hi * 100:5.1f}%  "
                 f"{rec['seconds']:.0f} с{mark}")
+            if extra:
+                log(f"[{tag}]     исходные веса {extra['raw_val_acc'] * 100:5.1f}%  "
+                    f"с пересчётом BN {extra['recal_val_acc'] * 100:5.1f}%  (выше — EMA)")
             json.dump(history, open(hist_dir / "history.json", "w", encoding="utf-8"), ensure_ascii=False)
     history["finished"] = True
     history["best_val_acc"] = best

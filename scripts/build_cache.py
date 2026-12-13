@@ -1,6 +1,7 @@
 """Расчёт кэша изображений для всех сигналов разбиения.
 
-Для каждого представления создаётся data/cache/<имя>.npy — uint8 (N, 64, 64),
+Для каждого представления создаётся data/cache/<имя>.npy — uint8 (N, 64, 64)
+(для представлений *_128 — (N, 128, 128)),
 строки в том же порядке, что split["indices"]. Представления считаются по очереди,
 чтобы скорость каждого была видна отдельно.
 
@@ -9,6 +10,7 @@
     py -m scripts.build_cache --rep iq_density             # вспомогательное представление
     py -m scripts.build_cache --rep scalogram --workers 8
     py -m scripts.build_cache --limit 2000                 # пробный запуск
+    py -m scripts.build_cache --rep spectrogram_128 constellation_128 iq_density_128   # опыт 128x128
 При --limit обрабатываются первые N сигналов и результат пишется в
 data/cache/<имя>_trial.npy, чтобы не испортить основной кэш.
 """
@@ -23,7 +25,7 @@ import numpy as np
 
 from source import config
 from source.dataset import load_split, read_signals
-from source.transforms import TRANSFORMS
+from source.transforms import TRANSFORMS, get_transform
 
 READ_CHUNK = 2048   # сигналов за одно чтение из HDF5
 TASK_SIZE = 64      # сигналов в одной задаче для воркера
@@ -32,7 +34,7 @@ TASK_SIZE = 64      # сигналов в одной задаче для вор�
 def _compute(task):
     """Задача воркера: (имя представления, начальная позиция, сигналы) -> изображения."""
     rep, start, signals = task
-    fn = TRANSFORMS[rep]
+    fn = get_transform(rep)
     return start, np.stack([fn(z) for z in signals])
 
 
@@ -56,7 +58,7 @@ def build(rep, indices, out_path, pool, raw_file):
     """Считает одно представление и записывает его в out_path. Возвращает скорость (сигн./с)."""
     n = len(indices)
     out = np.lib.format.open_memmap(out_path, mode="w+", dtype=np.uint8,
-                                    shape=(n, config.IMG_SIZE, config.IMG_SIZE))
+                                    shape=(n, config.rep_size(rep), config.rep_size(rep)))
     t0 = last = time.perf_counter()
     done = 0
     with h5py.File(raw_file, "r") as h5:
@@ -78,7 +80,7 @@ def build(rep, indices, out_path, pool, raw_file):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Расчёт кэша изображений")
-    parser.add_argument("--rep", nargs="+", choices=config.ALL_REPRESENTATIONS,
+    parser.add_argument("--rep", nargs="+", choices=config.CACHE_REPRESENTATIONS,
                         default=list(config.REPRESENTATIONS),
                         help="одно или несколько представлений (по умолчанию три основных)")
     parser.add_argument("--workers", type=int, default=os.cpu_count(), help="число процессов")

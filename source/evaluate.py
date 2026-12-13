@@ -23,7 +23,10 @@ from source.train import PartData, predict
 
 # Порядок моделей в таблицах и на графиках
 MODEL_ORDER = (config.IQ_MODEL, "fusion", "constellation", "constellation_1ch",
-               "spectrogram", "scalogram")
+               "spectrogram", "scalogram") + config.HIRES_MODELS
+# Опыты с одним seed: сравниваются со своей основной моделью (тот же seed, с TTA), а не со всеми
+SIDE_PAIRS = (("constellation", "constellation_1ch"),
+              ("constellation_128", "constellation"), ("spectrogram_128", "spectrogram"))
 MAIN_VARIANT = "ens_tta"          # ансамбль seed + TTA — основной вариант для графиков и сравнений
 HIGH_SNR = 10
 
@@ -59,7 +62,12 @@ def compute_probs(part="test", runs=None, log=print):
     np.save(pdir / "labels.npy", split["labels"][split[part]].astype(np.int64))
     np.save(pdir / "snrs.npy", split["snrs"][split[part]].astype(np.int64))
     runs = runs or available_runs()
-    meta = {"part": part, "runs": {}, "started": time.strftime("%Y-%m-%d %H:%M:%S")}
+    info = out_dir(part) / "run_info.json"
+    old = json.load(open(info, encoding="utf-8")) if info.exists() else {}
+    meta = {"part": part, "runs": dict(old.get("runs", {})), "started": old.get("started"),
+            "updated": time.strftime("%Y-%m-%d %H:%M:%S")}
+    if meta["started"] is None:
+        meta["started"] = meta["updated"]
     for name, seeds in runs.items():
         t0 = time.time()
         data = PartData(name, part, split, dev)
@@ -80,7 +88,7 @@ def compute_probs(part="test", runs=None, log=print):
         del data
         torch.cuda.empty_cache()
     meta["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
-    json.dump(meta, open(out_dir(part) / "run_info.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    json.dump(meta, open(info, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
 
 
 def load_probs(part):
@@ -168,12 +176,14 @@ def analyze(part="test", log=print):
         res["models"][name] = r
 
     # критерий Мак-Немара: основной вариант, все SNR и SNR ≥ +10
-    main = [m for m in MODEL_ORDER if m in preds and m != "constellation_1ch"]
+    side = {"constellation_1ch"} | set(config.HIRES_MODELS)
+    main = [m for m in MODEL_ORDER if m in preds and m not in side]
     comps = []
     for subset, mask in (("all", np.ones_like(y, bool)), (f"snr_ge{HIGH_SNR}", snr >= HIGH_SNR)):
         pairs = [(a, b, MAIN_VARIANT) for a, b in itertools.combinations(main, 2)]
-        if "constellation_1ch" in preds:     # абляция: один seed против того же seed, с TTA
-            pairs.append(("constellation", "constellation_1ch", "s0_tta"))
+        for a, b in SIDE_PAIRS:              # абляция и опыт 128x128: один seed против того же seed, с TTA
+            if a in preds and b in preds:
+                pairs.append((a, b, "s0_tta"))
         rows = []
         for a, b, var in pairs:
             ka = var if var in preds[a] else MAIN_VARIANT
@@ -239,7 +249,8 @@ def summary_markdown(res):
 # ---------------------------------------------------------------- графики
 # Категориальная палитра (фиксированный порядок слотов); эталон — серый пунктир.
 COLORS = {"fusion": "#257de0", "constellation": "#f47230", "constellation_1ch": "#00b894",
-          "spectrogram": "#f2a600", "scalogram": "#ee7fac", config.IQ_MODEL: "#4d4d4d"}
+          "spectrogram": "#f2a600", "scalogram": "#ee7fac", config.IQ_MODEL: "#4d4d4d",
+          "constellation_128": "#a8430f", "spectrogram_128": "#9a6a00"}   # 128x128 — темнее, штрихпунктир
 TEXT, TEXT2, GRID = "#191919", "#666666", "#e5e5e5"
 
 
@@ -266,7 +277,7 @@ def plots(res, od):
         acc = [res["models"][n][MAIN_VARIANT]["by_snr"][s] for s in config.SNRS]
         ref = n == config.IQ_MODEL
         ax.plot(config.SNRS, np.array(acc) * 100, color=COLORS[n], linewidth=2,
-                linestyle="--" if ref else "-", marker="o", markersize=3.5,
+                linestyle="--" if ref else ("-." if n in config.HIRES_MODELS else "-"), marker="o", markersize=3.5,
                 label=f"{n} (эталон, I/Q)" if ref else n)
     ax.axhline(100 / config.NUM_CLASSES, color=TEXT2, linewidth=1, linestyle=":")
     ax.text(config.SNRS[-1], 100 / config.NUM_CLASSES + 1.5, "случайное угадывание", color=TEXT2,

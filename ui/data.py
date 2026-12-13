@@ -18,10 +18,13 @@ MODEL_TITLES = {
     "constellation_1ch": "Созвездие (1 канал)",
     "fusion": "Объединённая",
     config.IQ_MODEL: "Эталон: I/Q",
+    "constellation_128": "Созвездие 128×128",
+    "spectrogram_128": "Спектрограмма 128×128",
 }
 # Цвета моделей — те же, что на графиках оценки (source/evaluate.py)
 MODEL_COLORS = {"fusion": "#257de0", "constellation": "#f47230", "constellation_1ch": "#00b894",
-                "spectrogram": "#f2a600", "scalogram": "#ee7fac", config.IQ_MODEL: "#4d4d4d"}
+                "spectrogram": "#f2a600", "scalogram": "#ee7fac", config.IQ_MODEL: "#4d4d4d",
+                "constellation_128": "#a8430f", "spectrogram_128": "#9a6a00"}
 
 
 @dataclass

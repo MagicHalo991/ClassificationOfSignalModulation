@@ -135,7 +135,7 @@ class ImageDataset(Dataset):
         if isinstance(representations, str):
             representations = (representations,)
         representations = tuple(representations)
-        unknown = set(representations) - set(config.ALL_REPRESENTATIONS)
+        unknown = set(representations) - set(config.CACHE_REPRESENTATIONS)
         if unknown:
             raise ValueError(f"неизвестные представления: {sorted(unknown)}")
         if part not in ("train", "val", "test"):

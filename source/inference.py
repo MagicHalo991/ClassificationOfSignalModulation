@@ -16,30 +16,29 @@ import torch
 from source import config
 from source.evaluate import MODEL_ORDER, available_runs, load_model
 from source.train import _tta_views, normalize
-from source.transforms import TRANSFORMS, normalize_power
+from source.transforms import get_transform, normalize_power
 
 
 def _images(z, names):
-    return np.stack([TRANSFORMS[n](z) for n in names])
+    return [get_transform(n)(z) for n in names]     # список: размеры бывают 64 и 128
 
 
 def compute_inputs(signals, channels, workers=None):
-    """{канал: массив} для набора сигналов: uint8 (N, 64, 64) для изображений, float32 (N, 2, 1024) для I/Q."""
+    """{канал: массив} для набора сигналов: uint8 (N, H, W) для изображений, float32 (N, 2, 1024) для I/Q."""
     signals = np.asarray(signals)
     out = {}
     if "iq_raw" in channels:
         z = np.stack([normalize_power(s) for s in signals])
         out["iq_raw"] = np.stack([z.real, z.imag], 1).astype(np.float32)
-    names = [c for c in config.ALL_REPRESENTATIONS if c in channels]
+    names = [c for c in config.CACHE_REPRESENTATIONS if c in channels]
     if names:
         if workers == 1 or len(signals) < 64:
             imgs = [_images(s, names) for s in signals]
         else:
             with ProcessPoolExecutor(workers) as ex:
                 imgs = list(ex.map(_images, signals, [names] * len(signals), chunksize=32))
-        imgs = np.stack(imgs)
         for i, n in enumerate(names):
-            out[n] = imgs[:, i]
+            out[n] = np.stack([im[i] for im in imgs])
     return out
 
 

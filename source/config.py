@@ -38,6 +38,23 @@ REPRESENTATIONS = ("spectrogram", "scalogram", "constellation")  # основн�
 EXTRA_REPRESENTATIONS = ("iq_density",)                          # вспомогательные, для сравнения
 ALL_REPRESENTATIONS = REPRESENTATIONS + EXTRA_REPRESENTATIONS
 
+# Опыт с разрешением: те же представления на сетке 128x128 (имя с суффиксом _128).
+# Спектрограмма — окно STFT 128 и 128 окон; созвездие и плотность I/Q — гистограмма 128x128.
+HIRES_SIZE = 128
+HIRES_SUFFIX = "_128"
+HIRES_REPRESENTATIONS = ("spectrogram_128", "constellation_128", "iq_density_128")
+CACHE_REPRESENTATIONS = ALL_REPRESENTATIONS + HIRES_REPRESENTATIONS   # всё, что бывает в кэше
+
+
+def rep_base(name):
+    """Имя представления без суффикса разрешения: constellation_128 -> constellation."""
+    return name[:-len(HIRES_SUFFIX)] if name.endswith(HIRES_SUFFIX) else name
+
+
+def rep_size(name):
+    """Сторона изображения представления в пикселях."""
+    return HIRES_SIZE if name.endswith(HIRES_SUFFIX) else IMG_SIZE
+
 # Спектрограмма
 # 64 окна по STFT_WINDOW отсчётов, расставленные равномерно внутри сигнала, без дополнения
 STFT_WINDOW = 64
@@ -66,7 +83,10 @@ MODEL_INPUTS = {
     "scalogram": ("scalogram",),
     "constellation": ("constellation", "iq_density"),   # общие оси I/Q -> два канала одной картинки
     "constellation_1ch": ("constellation",),            # абляция: без канала плотности I/Q
+    "constellation_128": ("constellation_128", "iq_density_128"),   # опыт с разрешением 128x128
+    "spectrogram_128": ("spectrogram_128",),
 }
+HIRES_MODELS = ("constellation_128", "spectrogram_128")
 IQ_MODEL = "iq_raw"                                     # эталон: 1D CNN на исходных I/Q
 FUSION_BRANCHES = ("spectrogram", "scalogram", "constellation")
 ALL_MODELS = tuple(MODEL_INPUTS) + (IQ_MODEL, "fusion")
@@ -82,6 +102,14 @@ WARMUP_EPOCHS = 1
 WEIGHT_DECAY = 5e-4             # кроме BatchNorm и смещений
 LABEL_SMOOTHING = 0.05
 SEEDS = (0, 1, 2)
+
+# Только для моделей 128x128 (опыт 13 декабря: точность на val скакала между эпохами).
+# На val проверяется и сохраняется скользящее среднее весов (EMA); в журнал дополнительно
+# пишется val исходных весов и исходных весов с пересчитанными статистиками BatchNorm.
+# Модели 64x64 обучены без этого — при сравнении оговорить.
+EMA_MODELS = HIRES_MODELS
+EMA_DECAY = 0.999               # горизонт ~1000 шагов ≈ 1 эпоха
+BN_RECAL_BATCHES = 50           # пакетов train для пересчёта статистик BatchNorm (только журнал)
 
 FUSION_HEAD_EPOCHS = 3          # сначала учится только голова, ветви заморожены
 FUSION_FULL_EPOCHS = 10         # затем вся сеть
