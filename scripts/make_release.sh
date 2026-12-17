@@ -5,21 +5,21 @@
 # Что попадает в релиз:
 #   checkpoints.tar          веса всех моделей (checkpoints/*.pt)
 #   probs.tar                вероятности на test для вкладки «Итоги» (results/evaluation/test/probs)
-#   iq_raw.npy.part-aa, -ab  сигналы для режима «тестовая часть» (data/cache/iq_raw.npy, разрезан:
-#                            у GitHub Release ограничение 2 ГБ на файл)
-#   SHA256SUMS               контрольные суммы архивов и итогового iq_raw.npy
+#   iq_raw.partNN.bin        сигналы для режима «тестовая часть» (data/cache/iq_raw.npy, разрезан
+#                            на части до 900 МБ: большие файлы GitHub через браузер не принимает)
+#   SHA256SUMS.txt           контрольные суммы частей и итогового iq_raw.npy
 # Скачать и разложить на другой машине: bash scripts/fetch_release.sh
 set -euo pipefail
 
 OUT="${1:-../release}"
-PART_SIZE=1900M
+PART_SIZE=900M      # браузерная загрузка на GitHub ненадёжна для файлов больше ~1 ГБ
 
 cd "$(dirname "$0")/.."
 for f in checkpoints data/cache/iq_raw.npy results/evaluation/test/probs/labels.npy; do
     [ -e "$f" ] || { echo "нет $f"; exit 1; }
 done
 mkdir -p "$OUT"
-rm -f "$OUT"/checkpoints.tar "$OUT"/probs.tar "$OUT"/iq_raw.npy.part-* "$OUT"/SHA256SUMS
+rm -f "$OUT"/checkpoints.tar "$OUT"/probs.tar "$OUT"/iq_raw.npy.part-* "$OUT"/iq_raw.part*.bin "$OUT"/SHA256SUMS "$OUT"/SHA256SUMS.txt
 
 echo "веса -> $OUT/checkpoints.tar"
 tar -cf "$OUT/checkpoints.tar" checkpoints/*.pt
@@ -27,13 +27,13 @@ tar -cf "$OUT/checkpoints.tar" checkpoints/*.pt
 echo "вероятности -> $OUT/probs.tar"
 tar -cf "$OUT/probs.tar" results/evaluation/test/probs
 
-echo "iq_raw.npy -> $OUT/iq_raw.npy.part-*"
-split -b "$PART_SIZE" data/cache/iq_raw.npy "$OUT/iq_raw.npy.part-"
+echo "iq_raw.npy -> $OUT/iq_raw.partNN.bin"
+split -b "$PART_SIZE" -d --additional-suffix=.bin data/cache/iq_raw.npy "$OUT/iq_raw.part"
 
 echo "контрольные суммы"
 IQ_SUM=$(sha256sum data/cache/iq_raw.npy | cut -d' ' -f1)
-( cd "$OUT" && sha256sum checkpoints.tar probs.tar iq_raw.npy.part-* > SHA256SUMS \
-    && echo "$IQ_SUM  iq_raw.npy" >> SHA256SUMS )
+( cd "$OUT" && sha256sum checkpoints.tar probs.tar iq_raw.part*.bin | sed 's| \*|  |' > SHA256SUMS.txt \
+    && echo "$IQ_SUM  iq_raw.npy" >> SHA256SUMS.txt )
 
 ls -lh "$OUT"
 cat <<EOF

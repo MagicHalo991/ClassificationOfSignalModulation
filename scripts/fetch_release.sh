@@ -12,7 +12,6 @@ set -euo pipefail
 
 TAG="${1:-v1.0}"
 REPO="MagicHalo991/ClassificationOfSignalModulation"
-FILES=(checkpoints.tar probs.tar iq_raw.npy.part-aa iq_raw.npy.part-ab SHA256SUMS)
 
 cd "$(dirname "$0")/.."
 TMP=data/release_download
@@ -21,21 +20,23 @@ mkdir -p "$TMP"
 if command -v gh >/dev/null 2>&1; then
     gh release download "$TAG" --repo "$REPO" --dir "$TMP" --clobber
 else
-    for f in "${FILES[@]}"; do
+    URL="https://github.com/$REPO/releases/download/$TAG"
+    curl -fL --retry 3 -o "$TMP/SHA256SUMS.txt" "$URL/SHA256SUMS.txt"
+    for f in $(awk '$2 != "iq_raw.npy" {print $2}' "$TMP/SHA256SUMS.txt"); do
         echo "скачивание $f"
-        curl -fL --retry 3 -C - -o "$TMP/$f" "https://github.com/$REPO/releases/download/$TAG/$f"
+        curl -fL --retry 3 -C - -o "$TMP/$f" "$URL/$f"
     done
 fi
 
 echo "проверка контрольных сумм"
-( cd "$TMP" && grep -v ' iq_raw.npy$' SHA256SUMS | sha256sum -c - )
+( cd "$TMP" && grep -v ' iq_raw.npy$' SHA256SUMS.txt | sha256sum -c - )
 
 echo "распаковка"
 tar -xf "$TMP/checkpoints.tar"
 tar -xf "$TMP/probs.tar"
 mkdir -p data/cache
-cat "$TMP"/iq_raw.npy.part-* > data/cache/iq_raw.npy
-grep ' iq_raw.npy$' "$TMP/SHA256SUMS" | sed 's| iq_raw.npy$| data/cache/iq_raw.npy|' | sha256sum -c -
+cat "$TMP"/iq_raw.part*.bin > data/cache/iq_raw.npy
+grep ' iq_raw.npy$' "$TMP/SHA256SUMS.txt" | sed 's| iq_raw.npy$| data/cache/iq_raw.npy|' | sha256sum -c -
 
 rm -rf "$TMP"
 echo "Готово: python main.py"
