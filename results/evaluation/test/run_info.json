@@ -72,9 +72,81 @@
   "spectrogram_128_s0": {
    "epoch": 29,
    "val_acc": 0.5318119525909424
+  },
+  "iq_raw_s0_f0010": {
+   "epoch": 28,
+   "val_acc": 0.4827047884464264
+  },
+  "iq_raw_s0_f0050": {
+   "epoch": 23,
+   "val_acc": 0.5644147396087646
+  },
+  "iq_raw_s0_f0200": {
+   "epoch": 29,
+   "val_acc": 0.6073509454727173
+  },
+  "iq_raw_s0_d4096": {
+   "epoch": 29,
+   "val_acc": 0.634917140007019
+  },
+  "fusion_s0_d4096": {
+   "epoch": 12,
+   "val_acc": 0.5993693470954895
+  },
+  "constellation_s0_f0010": {
+   "epoch": 22,
+   "val_acc": 0.36686229705810547
+  },
+  "constellation_s0_f0050": {
+   "epoch": 21,
+   "val_acc": 0.44066348671913147
+  },
+  "constellation_s0_f0200": {
+   "epoch": 25,
+   "val_acc": 0.49471360445022583
+  },
+  "constellation_s0_d4096": {
+   "epoch": 30,
+   "val_acc": 0.5374000668525696
+  },
+  "spectrogram_s0_f0010": {
+   "epoch": 3,
+   "val_acc": 0.318816602230072
+  },
+  "spectrogram_s0_f0050": {
+   "epoch": 16,
+   "val_acc": 0.3845841586589813
+  },
+  "spectrogram_s0_f0200": {
+   "epoch": 30,
+   "val_acc": 0.43025723099708557
+  },
+  "spectrogram_s0_d4096": {
+   "epoch": 30,
+   "val_acc": 0.5646124482154846
+  },
+  "scalogram_s0_f0010": {
+   "epoch": 15,
+   "val_acc": 0.19738593697547913
+  },
+  "scalogram_s0_f0050": {
+   "epoch": 15,
+   "val_acc": 0.2541000545024872
+  },
+  "scalogram_s0_f0200": {
+   "epoch": 27,
+   "val_acc": 0.28699424862861633
+  },
+  "scalogram_s0_d4096": {
+   "epoch": 28,
+   "val_acc": 0.36856892704963684
+  },
+  "constellation_s0_e159": {
+   "epoch": 32,
+   "val_acc": 0.5118110775947571
   }
  },
  "started": "2026-12-11 19:03:11",
- "updated": "2026-12-13 14:05:16",
- "finished": "2026-12-13 14:07:43"
+ "updated": "2026-12-17 16:35:38",
+ "finished": "2026-12-17 16:35:59"
 }

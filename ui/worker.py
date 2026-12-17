@@ -12,7 +12,7 @@ from PyQt6.QtCore import QObject, QThread, pyqtSignal, pyqtSlot
 
 from source import config
 from source.transforms import TRANSFORMS, normalize_power
-from ui.data import APP_MODELS, TestSignals, make_signal
+from ui.data import APP_MODELS, APP_SUFFIX, TestSignals, make_signal
 
 
 class _Worker(QObject):
@@ -30,7 +30,7 @@ class _Worker(QObject):
         try:
             import torch
             from source.inference import Classifier
-            self.clf = Classifier(APP_MODELS)
+            self.clf = Classifier(APP_MODELS, suffix=APP_SUFFIX)
             if TestSignals.available():
                 self.test = TestSignals()
             dev = torch.cuda.get_device_name(0) if self.clf.dev.type == "cuda" else "CPU"
@@ -92,6 +92,11 @@ class Engine(QObject):
         self.loaded = False
         self.thread.start()
         self._load.emit()
+
+    @property
+    def sources(self):
+        """{модель: [загруженные чекпойнты]} — после загрузки."""
+        return self.worker.clf.sources if self.worker.clf is not None else {}
 
     @property
     def test(self):

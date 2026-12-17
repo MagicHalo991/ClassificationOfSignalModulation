@@ -45,6 +45,8 @@ def read_signals(h5file, indices):
         return np.empty((0, h5file["X"].shape[1]), dtype=np.complex64)
     if indices.ndim != 1 or np.any(np.diff(indices) <= 0):
         raise ValueError("номера сигналов должны быть строго возрастающими")
+    if indices[-1] - indices[0] + 1 == indices.size:     # подряд идущие строки — одно чтение срезом
+        return to_complex(h5file["X"][indices[0]:indices[-1] + 1])
     return to_complex(h5file["X"][indices])
 
 
@@ -103,6 +105,27 @@ def make_split(labels, snrs, per_cell=None, fractions=None, seed=None):
     }
     for name, p in parts.items():
         split[name] = np.sort(np.searchsorted(indices, p))
+    return split
+
+
+def make_split_full(base_split, labels, snrs):
+    """Разбиение на все сигналы датасета (опыт с объёмом данных, вариант «4096»).
+
+    val и test — те же сигналы, что в base_split (основное разбиение 1024 на пару),
+    все остальные сигналы датасета — train. indices = 0..N-1, поэтому позиция строки
+    кэша совпадает с номером сигнала в HDF5.
+    """
+    labels = np.asarray(labels)
+    snrs = np.asarray(snrs)
+    n = len(labels)
+    indices = np.arange(n, dtype=base_split["indices"].dtype)
+    in_eval = np.zeros(n, dtype=bool)
+    split = {"indices": indices, "labels": labels, "snrs": snrs}
+    for part in ("val", "test"):
+        rows = base_split["indices"][base_split[part]]
+        split[part] = np.sort(rows).astype(base_split[part].dtype)
+        in_eval[rows] = True
+    split["train"] = np.flatnonzero(~in_eval).astype(base_split["train"].dtype)
     return split
 
 

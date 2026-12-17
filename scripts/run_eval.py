@@ -7,13 +7,18 @@
 Только новые модели (остальные вероятности не пересчитываются):
                            py -m scripts.run_eval --part test --models constellation_128 spectrogram_128
 
+Опыт с объёмом данных (чекпойнты _f0010/_f0050/_f0200/_d4096/_e159, seed 0):
+                           py -m scripts.run_eval --part test --data-size
+  (прогоняет только чекпойнты без сохранённых вероятностей, затем data_size.md/.json/.png;
+   с --analyze-only — только отчёт)
+
 Результаты — results/evaluation/<часть>/: summary.md, metrics.json, графики, probs/.
 """
 
 import argparse
 import sys
 
-from source.evaluate import analyze, available_runs, compute_probs, out_dir
+from source.evaluate import analyze, analyze_data_size, available_runs, compute_probs, data_size_runs, out_dir
 
 
 def main(argv=None):
@@ -23,7 +28,17 @@ def main(argv=None):
     ap.add_argument("--part", choices=("val", "test"), default="val")
     ap.add_argument("--analyze-only", action="store_true", help="не прогонять модели, взять сохранённые вероятности")
     ap.add_argument("--models", nargs="+", help="прогнать только эти модели (новые), остальные вероятности не трогать")
+    ap.add_argument("--data-size", action="store_true", help="опыт с объёмом данных (отдельный отчёт data_size.md)")
     args = ap.parse_args(argv)
+    if args.data_size:
+        if not args.analyze_only:
+            pdir = out_dir(args.part) / "probs"
+            todo = [(n, suf) for n, suf in data_size_runs() if not (pdir / f"{n}_s0{suf}_tta.npy").exists()]
+            print(f"к прогону: {[n + '_s0' + suf for n, suf in todo] or 'нет, всё посчитано'}")
+            for n, suf in todo:
+                compute_probs(args.part, {n: [0]}, suffix=suf)
+        analyze_data_size(args.part)
+        return
     if args.models and not args.analyze_only:
         runs = available_runs()
         missing = [m for m in args.models if m not in runs]

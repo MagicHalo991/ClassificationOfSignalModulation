@@ -1,0 +1,56 @@
+к прогону: ['iq_raw_s0_f0010', 'iq_raw_s0_f0050', 'iq_raw_s0_f0200', 'iq_raw_s0_d4096', 'fusion_s0_d4096', 'constellation_s0_f0010', 'constellation_s0_f0050', 'constellation_s0_f0200', 'constellation_s0_d4096', 'spectrogram_s0_f0010', 'spectrogram_s0_f0050', 'spectrogram_s0_f0200', 'spectrogram_s0_d4096', 'scalogram_s0_f0010', 'scalogram_s0_f0050', 'scalogram_s0_f0200', 'scalogram_s0_d4096', 'constellation_s0_e159']
+[iq_raw] test: 95472 сигналов, загрузка 2 с
+  iq_raw_s0_f0010: точность 48.46%  (3 с)
+  iq_raw_s0_f0010_tta: точность 48.61%  (9 с)
+[iq_raw] test: 95472 сигналов, загрузка 0 с
+  iq_raw_s0_f0050: точность 56.79%  (2 с)
+  iq_raw_s0_f0050_tta: точность 56.96%  (9 с)
+[iq_raw] test: 95472 сигналов, загрузка 0 с
+  iq_raw_s0_f0200: точность 60.57%  (2 с)
+  iq_raw_s0_f0200_tta: точность 60.84%  (9 с)
+[iq_raw] test: 95472 сигналов, загрузка 0 с
+  iq_raw_s0_d4096: точность 63.44%  (2 с)
+  iq_raw_s0_d4096_tta: точность 63.52%  (9 с)
+[fusion] test: 95472 сигналов, загрузка 9 с
+  fusion_s0_d4096: точность 60.00%  (13 с)
+  fusion_s0_d4096_tta: точность 60.23%  (62 с)
+[constellation] test: 95472 сигналов, загрузка 1 с
+  constellation_s0_f0010: точность 36.95%  (4 с)
+  constellation_s0_f0010_tta: точность 38.72%  (17 с)
+[constellation] test: 95472 сигналов, загрузка 1 с
+  constellation_s0_f0050: точность 44.02%  (4 с)
+  constellation_s0_f0050_tta: точность 45.49%  (17 с)
+[constellation] test: 95472 сигналов, загрузка 1 с
+  constellation_s0_f0200: точность 49.34%  (4 с)
+  constellation_s0_f0200_tta: точность 49.80%  (17 с)
+[constellation] test: 95472 сигналов, загрузка 1 с
+  constellation_s0_d4096: точность 53.81%  (4 с)
+  constellation_s0_d4096_tta: точность 54.02%  (17 с)
+[spectrogram] test: 95472 сигналов, загрузка 0 с
+  spectrogram_s0_f0010: точность 31.84%  (4 с)
+  spectrogram_s0_f0010_tta: точность 31.93%  (8 с)
+[spectrogram] test: 95472 сигналов, загрузка 0 с
+  spectrogram_s0_f0050: точность 38.27%  (4 с)
+  spectrogram_s0_f0050_tta: точность 38.44%  (8 с)
+[spectrogram] test: 95472 сигналов, загрузка 0 с
+  spectrogram_s0_f0200: точность 43.12%  (4 с)
+  spectrogram_s0_f0200_tta: точность 43.33%  (8 с)
+[spectrogram] test: 95472 сигналов, загрузка 0 с
+  spectrogram_s0_d4096: точность 56.46%  (4 с)
+  spectrogram_s0_d4096_tta: точность 57.08%  (8 с)
+[scalogram] test: 95472 сигналов, загрузка 0 с
+  scalogram_s0_f0010: точность 19.78%  (4 с)
+  scalogram_s0_f0010_tta: точность 19.87%  (8 с)
+[scalogram] test: 95472 сигналов, загрузка 0 с
+  scalogram_s0_f0050: точность 25.32%  (4 с)
+  scalogram_s0_f0050_tta: точность 25.52%  (8 с)
+[scalogram] test: 95472 сигналов, загрузка 0 с
+  scalogram_s0_f0200: точность 28.72%  (4 с)
+  scalogram_s0_f0200_tta: точность 28.94%  (8 с)
+[scalogram] test: 95472 сигналов, загрузка 0 с
+  scalogram_s0_d4096: точность 36.65%  (4 с)
+  scalogram_s0_d4096_tta: точность 37.12%  (8 с)
+[constellation] test: 95472 сигналов, загрузка 1 с
+  constellation_s0_e159: точность 51.13%  (4 с)
+  constellation_s0_e159_tta: точность 51.55%  (17 с)
+готово: C:\Users\Admin\Desktop\Volna\ClassificationOfSignalModulation\results\evaluation\test\data_size.md

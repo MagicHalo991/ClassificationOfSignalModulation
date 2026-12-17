@@ -10,7 +10,8 @@ from PyQt6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox,
 
 from source import config
 from source.generator import dataset_to_true_snr
-from ui.data import APP_MODELS, MODEL_COLORS, MODEL_TITLES, SignalRequest
+from ui.data import APP_MODELS, APP_SUFFIX, MODEL_COLORS, MODEL_TITLES, SignalRequest
+from ui import theme
 from ui.widgets import CMAPS, SHORT, Heatmap, ImagePanel
 
 REPS = (("spectrogram", "Спектрограмма", "время →", "частота ↑"),
@@ -162,7 +163,7 @@ class SignalTab(QWidget):
         self.wave.setMenuEnabled(False)
         self.wave.setMouseEnabled(x=True, y=False)
         self.wave.setLabel("bottom", "отсчёт")
-        self.wave.setTitle("Сигнал во времени (первые 256 отсчётов): I — синий, Q — оранжевый", size="9pt")
+        self.wave.setTitle(self._wave_title(theme.get()), size="9pt")
         self.wave.showGrid(x=True, y=True, alpha=0.2)
         self.curve_i = self.wave.plot(pen=pg.mkPen("#257de0", width=1.5))
         self.curve_q = self.wave.plot(pen=pg.mkPen("#f47230", width=1.5))
@@ -196,12 +197,12 @@ class SignalTab(QWidget):
 
         self.heat = Heatmap(config.CLASSES, [MODEL_TITLES[m] for m in APP_MODELS], min_text=0.02, font_pt=7)
         self.heat.setMinimumWidth(430)
-        self.heat.setToolTip("Вероятности классов, %, у каждой модели. Красная рамка — истинный класс.")
+        self.heat.setToolTip(self._heat_tip(theme.get()))
         hv = QWidget()
         hl = QVBoxLayout(hv)
         hl.setContentsMargins(0, 0, 0, 0)
-        cap = QLabel("<b>Вероятности по всем классам, %</b> (красная рамка — истинный класс)")
-        hl.addWidget(cap)
+        self.lb_heat = QLabel(self._heat_caption(theme.get()))
+        hl.addWidget(self.lb_heat)
         hl.addWidget(self.heat)
         bottom.addWidget(hv)
         bottom.setSizes([700, 480])
@@ -217,6 +218,38 @@ class SignalTab(QWidget):
         vs.setSizes([420, 520])
         v.addWidget(vs)
         return w
+
+    # ------------------------------------------------------------ оформление
+    @staticmethod
+    def _wave_title(t):
+        i, q = t["wave_names"]
+        return f"Сигнал во времени (первые 256 отсчётов): I — {i}, Q — {q}"
+
+    @staticmethod
+    def _heat_caption(t):
+        return f"<b>Вероятности по всем классам, %</b> ({t['highlight_name']} рамка — истинный класс)"
+
+    @staticmethod
+    def _heat_tip(t):
+        return f"Вероятности классов, %, у каждой модели. {t['highlight_name'].capitalize()} рамка — истинный класс."
+
+    def apply_theme(self, t):
+        """Перекрашивает графики и таблицу под тему (ui.theme) и перерисовывает последний результат."""
+        self.lb_heat.setText(self._heat_caption(t))
+        self.heat.setToolTip(self._heat_tip(t))
+        for key, p in self.panels.items():
+            p.apply_theme(t, t["cmaps"][key])
+        theme.style_plot(self.wave, t, title=self._wave_title(t), labels={"bottom": "отсчёт"})
+        self.wave.showGrid(x=True, y=True, alpha=0.2)
+        self.curve_i.setPen(pg.mkPen(t["wave"][0], width=1.5))
+        self.curve_q.setPen(pg.mkPen(t["wave"][1], width=1.5))
+        for i, m in enumerate(APP_MODELS):
+            self.table.item(i, 0).setForeground(QColor(MODEL_COLORS[m]))
+        for lb in (self.lb_status, self.lb_bench):
+            lb.setStyleSheet(f"color:{t['text2']}")
+        self.heat.apply_theme(t)
+        if self.last is not None:
+            self.show_result(self.last)
 
     # ------------------------------------------------------------ логика
     def _is_test(self):
@@ -302,22 +335,28 @@ class SignalTab(QWidget):
             cells = [config.CLASSES[top], _pct(p[top]), f"{config.CLASSES[second]} ({_pct(p[second])})",
                      "да" if ok else "нет"]
             if self.results is not None and req.snr is not None:
-                cells.append(_pct(self.results.acc_at(m, req.snr)))
+                cells.append(_pct(self.results.app_acc_at(m, req.snr, self.engine.sources)))
             else:
                 cells.append("—")
             cells.append(f"{res['times'][f'model:{m}'] * 1000:.1f}")
             for j, text in enumerate(cells, start=1):
                 it = QTableWidgetItem(text)
                 if j == 4:
-                    it.setForeground(QColor("#008a17" if ok else "#d03b3b"))
+                    it.setForeground(QColor(theme.get()["ok"] if ok else theme.get()["bad"]))
                     it.setFont(bold)
                 self.table.setItem(i, j, it)
         t = res["times"]
         rep_ms = " · ".join(f"{title.lower()} {t[k] * 1000:.1f}" for k, title, _, _ in REPS)
         self.lb_bench.setText(f"Время построения представлений, мс: {rep_ms}. "
-                              f"Время моделей — ансамбль из 3 seed на одном сигнале.")
+                              f"Время моделей — на одном сигнале; {self._models_note()}.")
         self.conclusion.setHtml(self._conclusion(res, true))
         self.set_status(f"Сигнал: {res['info']}")
+
+    def _models_note(self):
+        src = self.engine.sources
+        if src and all(len(v) == 1 and v[0].endswith(APP_SUFFIX) for v in src.values()):
+            return "модели обучены на всех 4096 сигналах пары (класс, SNR), по одной на представление"
+        return "ансамбль из 3 seed" if src else "модели не загружены"
 
     def _conclusion(self, res, true):
         req, probs = res["req"], res["probs"]
@@ -356,7 +395,7 @@ class SignalTab(QWidget):
         L.append(f"<p>{s}.</p>")
 
         if self.results is not None and req.snr is not None:
-            accs = {m: self.results.acc_at(m, req.snr) for m in APP_MODELS}
+            accs = {m: self.results.app_acc_at(m, req.snr, self.engine.sources) for m in APP_MODELS}
             b = max((m for m in IMAGE_MODELS), key=accs.get)
             L.append(f"<p>При SNR {req.snr:+d} дБ на test лучшая модель на изображениях — "
                      f"{_low(b)} ({_pct(accs[b])}), эталон — {_pct(accs[config.IQ_MODEL])}, "
@@ -376,9 +415,10 @@ class SignalTab(QWidget):
         if req.source == "generator" and abs(req.freq_offset) >= 5e-4:
             warn.append("Сдвиг частоты вращает созвездие и размывает его в кольцо; в RadioML сдвига почти нет, "
                         "модели к нему не обучены.")
-        if name in ("16PSK", "32PSK", "64QAM", "256QAM", "64APSK", "128APSK"):
-            warn.append("Высокие порядки модуляции на изображениях 64×64 различаются плохо даже без шума; "
-                        "эталон на I/Q различает их почти всегда.")
+        if name in ("16PSK", "32PSK", "32QAM", "64QAM", "128QAM", "256QAM", "64APSK", "128APSK"):
+            warn.append("Высокие порядки модуляции модели на изображениях 64×64 различают хуже "
+                        "(при SNR ≥ +10 у созвездия и объединённой 64QAM и 256QAM — около 70 %, "
+                        "скалограмма почти не различает QAM); эталон на I/Q различает их почти всегда.")
         if warn:
-            L.append("<p style='color:#8a5a00'>" + "<br>".join("⚠ " + w for w in warn) + "</p>")
+            L.append(f"<p style='color:{theme.get()['warn']}'>" + "<br>".join(theme.get()["warn_mark"] + " " + w for w in warn) + "</p>")
         return "".join(L)

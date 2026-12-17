@@ -36,11 +36,12 @@ class ImagePanel(pg.GraphicsLayoutWidget):
     def __init__(self, title, xlabel="", ylabel="", cmap=None):
         super().__init__()
         self.setMinimumSize(170, 190)
-        self.addLabel(f"<b>{title}</b>", row=0, col=0, colspan=2, size="10pt")
-        self.addLabel(ylabel, row=1, col=0, angle=-90, color=TEXT2, size="8pt")
+        self.title = title
+        self.lb_title = self.addLabel(f"<b>{title}</b>", row=0, col=0, colspan=2, size="10pt")
+        self.lb_y = self.addLabel(ylabel, row=1, col=0, angle=-90, color=TEXT2, size="8pt")
         self.vb = self.addViewBox(row=1, col=1, lockAspect=True, invertY=True, enableMouse=False,
                                   enableMenu=False)
-        self.addLabel(xlabel, row=2, col=1, color=TEXT2, size="8pt")
+        self.lb_x = self.addLabel(xlabel, row=2, col=1, color=TEXT2, size="8pt")
         self.img = pg.ImageItem()
         if cmap is not None:
             self.img.setColorMap(cmap)
@@ -50,6 +51,15 @@ class ImagePanel(pg.GraphicsLayoutWidget):
 
     def set(self, img):
         self.img.setImage(img, levels=(0, 255), autoLevels=False)
+
+    def apply_theme(self, t, cmap):
+        """Фон, подписи и цветовая шкала под тему (ui.theme)."""
+        self.setBackground(t["bg"])
+        up = t["upper_tabs"]
+        self.lb_title.setText(f"<b>{self.title.upper() if up else self.title}</b>", color=t["fg"])
+        self.lb_y.setText(self.lb_y.text, color=t["text2"])
+        self.lb_x.setText(self.lb_x.text, color=t["text2"])
+        self.img.setColorMap(cmap)
 
 
 class Heatmap(pg.PlotWidget):
@@ -90,9 +100,39 @@ class Heatmap(pg.PlotWidget):
                 row.append(t)
             self.texts.append(row)
         self.marks = []
+        self.font_pt = font_pt
+        self.text_colors = ("#191919", "#ffffff")
+        self.highlight = ("#ec4647", 2)
         self.set(np.zeros((len(self.rows), len(self.cols))))
 
+    def apply_theme(self, t):
+        """Фон, шкала, оси, шрифт и цвета подписей под тему (ui.theme); перерисовывает значения."""
+        from ui import theme
+        self.setBackground(t["bg"])
+        self.img.setColorMap(t["heat"])
+        pi = self.getPlotItem()
+        family = t["font"].family() if t["font"] is not None else "Segoe UI"
+        font = QFont(family, self.font_pt)
+        for ax in ("left", "bottom"):
+            pi.getAxis(ax).setTickFont(font)
+            if ax == "bottom":
+                theme.reset_axis_size(pi.getAxis(ax))
+            pi.getAxis(ax).setPen(pg.mkPen(t["axis"]))
+            pi.getAxis(ax).setTextPen(pg.mkPen(t["fg"]))
+            lab = pi.getAxis(ax).labelText
+            if lab:
+                pi.setLabel(ax, lab, color=t["fg"])
+        # ширина левой оси — под самую длинную подпись строки этим шрифтом (как в __init__)
+        pi.getAxis("left").setWidth(max(QFontMetrics(font).horizontalAdvance(n) for n in self.rows) + 16)
+        for row in self.texts:
+            for txt in row:
+                txt.setFont(font)
+        self.text_colors = t["heat_text"]
+        self.highlight = t["highlight"]
+        self.set(*self._last[0], **self._last[1])
+
     def set(self, values, fmt="{:.0f}", scale=100.0, highlight_rows=()):
+        self._last = ((values,), {"fmt": fmt, "scale": scale, "highlight_rows": highlight_rows})
         values = np.asarray(values, float)
         self.img.setImage(values, levels=(0, 1), autoLevels=False)
         self.img.setRect(0, 0, values.shape[1], values.shape[0])
@@ -102,7 +142,7 @@ class Heatmap(pg.PlotWidget):
                 t = self.texts[i][j]
                 if v >= self.min_text:
                     t.setText(fmt.format(v * scale))
-                    t.setColor("#ffffff" if v > 0.55 else "#191919")
+                    t.setColor(self.text_colors[1] if v > 0.55 else self.text_colors[0])
                 else:
                     t.setText("")
         pi = self.getPlotItem()
@@ -111,7 +151,7 @@ class Heatmap(pg.PlotWidget):
         self.marks = []
         for r in highlight_rows:
             rect = pg.QtWidgets.QGraphicsRectItem(0, r, values.shape[1], 1)
-            rect.setPen(pg.mkPen("#ec4647", width=2))
+            rect.setPen(pg.mkPen(self.highlight[0], width=self.highlight[1]))
             pi.addItem(rect)
             self.marks.append(rect)
 

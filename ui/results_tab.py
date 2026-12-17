@@ -8,6 +8,7 @@ from PyQt6.QtWidgets import (QComboBox, QHBoxLayout, QHeaderView, QLabel, QSplit
                              QTableWidgetItem, QVBoxLayout, QWidget)
 
 from source import config
+from ui import theme
 from ui.data import MODEL_COLORS, MODEL_TITLES
 from ui.widgets import SHORT, Heatmap, model_pen
 
@@ -31,6 +32,15 @@ class ResultsTab(QWidget):
         n = results.metrics["n"]
         v.addWidget(QLabel(f"Оценка на тестовой части RadioML 2018.01A: {n} сигналов, 24 класса, "
                            f"SNR от −20 до +30 дБ. Подробно — results/evaluation/test/summary.md."))
+        if results.data_size is not None:
+            d = results.data_size["models"]
+            parts = [f"{MODEL_TITLES[m]} — {_pct(d[m]['no_tta'][4]['acc_snr_ge10'])}"
+                     for m in d if d[m]["no_tta"][4] is not None]
+            note = QLabel("Ниже — основные модели исследования (обучены на 1024 сигналах пары). На вкладке "
+                          "«Сигнал» работают модели, обученные на всех 4096 сигналах пары; их точность на test "
+                          "при SNR ≥ +10: " + ", ".join(parts) + ". Подробно — docs/experiments.md.")
+            note.setWordWrap(True)
+            v.addWidget(note)
 
         split = QSplitter(Qt.Orientation.Horizontal)
         # --- слева: кривые и таблица
@@ -128,8 +138,9 @@ class ResultsTab(QWidget):
             c = MODEL_COLORS[m]
             self.plot.plot(x, y, pen=model_pen(c, ref), symbol="o", symbolSize=5, symbolBrush=c,
                            symbolPen=None, name=MODEL_TITLES[m])
-        chance = pg.InfiniteLine(100 / config.NUM_CLASSES, angle=0, pen=pg.mkPen("#999999", style=Qt.PenStyle.DotLine),
-                                 label="случайное угадывание", labelOpts={"position": 0.55, "color": "#666666"})
+        t = theme.get()
+        chance = pg.InfiniteLine(100 / config.NUM_CLASSES, angle=0, pen=pg.mkPen(t["chance"], style=Qt.PenStyle.DotLine),
+                                 label="случайное угадывание", labelOpts={"position": 0.55, "color": t["text2"]})
         self.plot.addItem(chance)
 
         for i, m in enumerate(self.res.models):
@@ -150,6 +161,18 @@ class ResultsTab(QWidget):
             "Эталон на исходных I/Q лучше всех моделей на изображениях: при SNR ≥ +10 разница 8 п.п. — "
             "это цена перехода к изображению 64×64. Объединённая модель лучше созвездия на 4,8 п.п. в целом, "
             "но при высоком SNR — только на 0,6 п.п.: спектрограмма помогает при среднем шуме.")
+
+    def apply_theme(self, t):
+        """Перекрашивает график, легенду, таблицу и матрицу ошибок под тему (ui.theme)."""
+        if self.res is None:
+            return
+        theme.style_plot(self.plot, t, title="Точность от SNR", title_size="11pt",
+                         labels={"bottom": "SNR по разметке RadioML, дБ", "left": "Точность, %"})
+        self.plot.showGrid(x=True, y=True, alpha=0.2)
+        self.legend.setLabelTextColor(t["fg"])
+        self.note.setStyleSheet(f"color:{t['text2']}")
+        self.cm.apply_theme(t)
+        self._draw_curves()
 
     def _draw_cm(self):
         if not self.res.has_probs():

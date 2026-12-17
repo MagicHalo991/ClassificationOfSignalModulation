@@ -228,3 +228,6 @@ checkpoints/*
 !checkpoints/.gitkeep
 .venv/
 results/evaluation/*/probs/
+data/cache_4096/
+data/splits/split_4096.npz
+data/release_download/

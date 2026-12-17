@@ -21,6 +21,30 @@ py -m pip install -r requirements.txt
 
 После активации окружения `py` и `python` указывают на `.venv`.
 
+### Linux (Arch)
+
+```bash
+sudo pacman -S --needed git python uv nvidia-open nvidia-utils xcb-util-cursor qt6-wayland
+uv venv --python 3.13 .venv && source .venv/bin/activate
+pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cu134
+pip install -r requirements.txt
+```
+
+Дальше вместо `py` — `python`. Шрифт темы «конструктивизм» (Bahnschrift) есть только в Windows,
+без него Qt подставит другой. Если окно не открывается под Wayland: `QT_QPA_PLATFORM=xcb python main.py`.
+
+### Готовые веса и данные (без обучения и датасета)
+
+Веса, вероятности на test и сигналы тестовой части лежат в GitHub Release `v1.0`
+(около 3,5 ГБ). Скачать и разложить по папкам (Linux или Git Bash):
+
+```bash
+bash scripts/fetch_release.sh
+```
+
+После этого `python main.py` работает полностью, датасет RadioML не нужен.
+Собрать файлы для нового релиза: `bash scripts/make_release.sh` (пишет в `../release`).
+
 ## Датасет
 
 Нужен файл `GOLD_XYZ_OSC.0001_1024.hdf5` (21,4 ГБ) из RadioML 2018.01A.

@@ -1,6 +1,7 @@
 """Классификация произвольных сигналов обученными моделями (для приложения и проверок).
 
     clf = Classifier()                       # все модели, все seed (ансамбль)
+    clf = Classifier(suffix="_d4096")        # модели, обученные на всех 4096 сигналах пары (seed 0)
     probs = clf.predict(signals)             # {модель: (N, 24) вероятности}
 
 signals — комплексный массив (N, 1024). Представления считаются так же, как кэш
@@ -43,19 +44,29 @@ def compute_inputs(signals, channels, workers=None):
 
 
 class Classifier:
-    """Ансамбли обученных моделей: вероятности классов усредняются по seed."""
+    """Ансамбли обученных моделей: вероятности классов усредняются по seed.
 
-    def __init__(self, models=None, device=None):
+    suffix — вариант чекпойнтов (например "_d4096": обучены на всех 4096 сигналах пары, один seed).
+    Если для модели такого чекпойнта нет, берётся основной ансамбль; что загружено — в self.sources.
+    """
+
+    def __init__(self, models=None, device=None, suffix=""):
         self.dev = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
         runs = available_runs()
         self.models = {}
+        self.sources = {}            # {модель: [имя чекпойнта, ...]}
         for name in models or MODEL_ORDER:
-            if name not in runs:
+            seeds = [s for s in range(10) if suffix and (config.CHECKPOINT_DIR / f"{name}_s{s}{suffix}.pt").exists()]
+            suf = suffix if seeds else ""
+            seeds = seeds or runs.get(name, [])
+            if not seeds:
                 continue
             self.models[name] = []
-            for seed in runs[name]:
-                model, ck = load_model(name, seed, self.dev)
+            self.sources[name] = []
+            for seed in seeds:
+                model, ck = load_model(name, seed, self.dev, suf)
                 self.models[name].append((model, ck["norms"], [(k, tuple(c)) for k, c in ck["groups"]]))
+                self.sources[name].append(f"{name}_s{seed}{suf}")
         self.last_times = {}         # время последнего predict по моделям, с (все seed, на устройстве)
 
     def channels(self):

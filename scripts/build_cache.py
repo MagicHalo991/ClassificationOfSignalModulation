@@ -11,6 +11,7 @@
     py -m scripts.build_cache --rep scalogram --workers 8
     py -m scripts.build_cache --limit 2000                 # пробный запуск
     py -m scripts.build_cache --rep spectrogram_128 constellation_128 iq_density_128   # опыт 128x128
+    py -m scripts.build_cache --data 4096 --rep spectrogram scalogram constellation iq_density
 При --limit обрабатываются первые N сигналов и результат пишется в
 data/cache/<имя>_trial.npy, чтобы не испортить основной кэш.
 """
@@ -85,7 +86,10 @@ def main(argv=None):
                         help="одно или несколько представлений (по умолчанию три основных)")
     parser.add_argument("--workers", type=int, default=os.cpu_count(), help="число процессов")
     parser.add_argument("--limit", type=int, default=None, help="обработать только первые N сигналов")
+    parser.add_argument("--data", choices=config.DATA_VARIANTS, default="1024",
+                        help="вариант данных: 4096 — кэш в data/cache_4096 (опыт с объёмом данных)")
     args = parser.parse_args(argv)
+    config.use_data(args.data)
 
     if not config.SPLIT_FILE.exists():
         raise SystemExit(f"нет {config.SPLIT_FILE}; сначала запустите py -m scripts.make_split")
@@ -106,7 +110,7 @@ def main(argv=None):
             speeds[rep] = build(rep, indices, out_path, pool, config.RAW_FILE)
             print(f"  -> {out_path}")
 
-    full = config.NUM_CLASSES * len(config.SNRS) * config.SAMPLES_PER_CELL
+    full = len(load_split(config.SPLIT_FILE)["indices"])
     print("\nИтог:")
     for rep, s in speeds.items():
         print(f"  {rep:14s} {s:8.1f} сигн./с; полный кэш ({full} сигн.) ~{full / s / 60:.1f} мин")

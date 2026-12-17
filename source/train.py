@@ -48,7 +48,8 @@ def _load_group(kind, channels, positions):
     size = config.rep_size(channels[0])
     out = np.empty((len(positions), len(channels), size, size), np.uint8)
     for i, a in enumerate(arrays):
-        out[:, i] = a[positions]
+        for s in range(0, len(positions), 262_144):   # порциями: без временной копии канала целиком
+            out[s:s + 262_144, i] = a[positions[s:s + 262_144]]
     return torch.from_numpy(out)
 
 
@@ -259,9 +260,17 @@ def recalibrate_bn(model, data, norms, dev, n_batches, bs, channels_last, seed=0
     return m
 
 
-def run_name(name, seed, fraction=1.0):
+def run_name(name, seed, fraction=1.0, epochs=None):
+    """Имя запуска: <модель>_s<seed>[_f<доля‰>][_e<эпох>][_d4096].
+
+    _e — только если число эпох задано и отличается от обычного (контрольный запуск),
+    _d4096 — вариант данных «4096» (config.use_data)."""
     tag = f"{name}_s{seed}"
-    return tag if fraction >= 1.0 else f"{tag}_f{int(round(fraction * 1000)):04d}"
+    if fraction < 1.0:
+        tag += f"_f{int(round(fraction * 1000)):04d}"
+    if epochs is not None and epochs != config.EPOCHS:
+        tag += f"_e{epochs}"
+    return tag + config.RUN_SUFFIX
 
 
 def train(name, seed=0, epochs=None, fraction=1.0, log=print):
@@ -270,7 +279,7 @@ def train(name, seed=0, epochs=None, fraction=1.0, log=print):
     torch.manual_seed(seed)
     np.random.seed(seed)
     torch.backends.cudnn.benchmark = True
-    tag = run_name(name, seed, fraction)
+    tag = run_name(name, seed, fraction, epochs)
     ckpt_path = config.CHECKPOINT_DIR / f"{tag}.pt"
     hist_dir = config.RESULTS_DIR / "training" / tag
     hist_dir.mkdir(parents=True, exist_ok=True)
@@ -283,8 +292,12 @@ def train(name, seed=0, epochs=None, fraction=1.0, log=print):
     tr = PartData(name, "train", split, data_dev, fraction, seed)
     va = PartData(name, "val", split, data_dev)
     norms = [channel_stats(x, kind) for x, (kind, _) in zip(tr.x, tr.groups)]
+    # малая доля: «эпоха» не короче SMALL_FRACTION_EPOCH полного train (выборка повторяется)
+    epoch_len = len(tr)
+    if fraction < 1.0:
+        epoch_len = max(epoch_len, int(round(config.SMALL_FRACTION_EPOCH * len(split["train"]))))
     log(f"[{tag}] данные: train {len(tr)}, val {len(va)}, в {'GPU' if on_gpu else 'RAM'}, "
-        f"{time.time() - t0:.0f} с")
+        f"{time.time() - t0:.0f} с" + (f"; эпоха — {epoch_len} примеров" if epoch_len != len(tr) else ""))
 
     model = build_model(name).to(dev)
     if name == "fusion":
@@ -305,8 +318,9 @@ def train(name, seed=0, epochs=None, fraction=1.0, log=print):
 
     lossf = nn.CrossEntropyLoss(label_smoothing=config.LABEL_SMOOTHING)
     bs = config.BATCH_SIZE
-    steps_per_epoch = math.ceil(len(tr) / bs)
-    history = {"model": name, "seed": seed, "fraction": fraction, "epochs": [], "finished": False}
+    steps_per_epoch = math.ceil(epoch_len / bs)
+    history = {"model": name, "seed": seed, "fraction": fraction, "data": config.DATA,
+               "train_size": len(tr), "epoch_len": epoch_len, "epochs": [], "finished": False}
     best = -1.0
     epoch_total = 0
     for n_ep, lr, freeze in phases:
@@ -321,10 +335,11 @@ def train(name, seed=0, epochs=None, fraction=1.0, log=print):
             if name == "fusion" and freeze:
                 model.backbones.eval()          # замороженные ветви: статистики BatchNorm не трогаем
             te = time.time()
-            perm = torch.randperm(len(tr), device=data_dev)
+            perm = torch.cat([torch.randperm(len(tr), device=data_dev)
+                              for _ in range(math.ceil(epoch_len / len(tr)))])[:epoch_len]
             tot_loss = torch.zeros((), device=dev)
             tot_ok = torch.zeros((), device=dev)
-            for s in range(0, len(tr), bs):
+            for s in range(0, epoch_len, bs):
                 xs, y, _ = tr.batch(perm[s:s + bs], dev)
                 inp = [normalize(augment(x, ch), kind, *norms[i])
                        for i, (x, (kind, ch)) in enumerate(zip(xs, tr.groups))]
@@ -342,7 +357,7 @@ def train(name, seed=0, epochs=None, fraction=1.0, log=print):
                 step += 1
                 tot_loss += loss.detach() * len(y)
                 tot_ok += (logits.argmax(1) == y).sum()
-            train_loss, train_acc = tot_loss.item() / len(tr), tot_ok.item() / len(tr)
+            train_loss, train_acc = tot_loss.item() / epoch_len, tot_ok.item() / epoch_len
             val_acc, val_loss, by_snr = evaluate_logits(predict(model, va, norms, dev), va)
             extra = {}
             if ema is not None:
@@ -365,7 +380,8 @@ def train(name, seed=0, epochs=None, fraction=1.0, log=print):
             if val_acc > best:
                 best = val_acc
                 mark = " *"
-                torch.save({"model": name, "seed": seed, "fraction": fraction, "epoch": epoch_total,
+                torch.save({"model": name, "seed": seed, "fraction": fraction, "data": config.DATA,
+                            "epoch": epoch_total,
                             "val_acc": val_acc, "norms": norms, "groups": tr.groups,
                             "ema": ema is not None,
                             "state_dict": (ema if ema is not None else model).state_dict()}, ckpt_path)
@@ -386,7 +402,7 @@ def train(name, seed=0, epochs=None, fraction=1.0, log=print):
 def _init_fusion(model, seed, norms, log):
     """Ветви объединённой модели — из чекпойнтов одиночных моделей того же seed."""
     for i, b in enumerate(config.FUSION_BRANCHES):
-        path = config.CHECKPOINT_DIR / f"{b}_s{seed}.pt"
+        path = config.CHECKPOINT_DIR / f"{run_name(b, seed)}.pt"   # с тем же вариантом данных
         if not path.exists():
             raise FileNotFoundError(f"нет {path}: сначала обучите {b} с seed {seed}")
         ck = torch.load(path, map_location="cpu", weights_only=False)
@@ -398,8 +414,8 @@ def _init_fusion(model, seed, norms, log):
             (config.FUSION_FULL_EPOCHS, config.FUSION_LR, False)]
 
 
-def is_finished(name, seed, fraction=1.0):
-    p = config.RESULTS_DIR / "training" / run_name(name, seed, fraction) / "history.json"
+def is_finished(name, seed, fraction=1.0, epochs=None):
+    p = config.RESULTS_DIR / "training" / run_name(name, seed, fraction, epochs) / "history.json"
     if not p.exists():
         return False
     return json.load(open(p, encoding="utf-8")).get("finished", False)

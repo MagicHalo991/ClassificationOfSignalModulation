@@ -3,9 +3,10 @@
 float16 (N, 2, 1024): каналы I и Q, мощность каждого сигнала нормирована к 1
 (та же normalize_power, что перед построением изображений). Строки — в порядке
 split["indices"], как у кэша изображений.
-Запуск из корня проекта:  py -m scripts.build_iq_cache
+Запуск из корня проекта:  py -m scripts.build_iq_cache [--data 4096]
 """
 
+import argparse
 import time
 
 import h5py
@@ -18,7 +19,11 @@ from source.transforms import normalize_power
 READ_CHUNK = 8192
 
 
-def main():
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Кэш исходных I/Q")
+    ap.add_argument("--data", choices=config.DATA_VARIANTS, default="1024")
+    config.use_data(ap.parse_args(argv).data)
+    config.IQ_CACHE.parent.mkdir(parents=True, exist_ok=True)
     indices = load_split(config.SPLIT_FILE)["indices"]
     n = len(indices)
     out_path = config.IQ_CACHE

@@ -45,16 +45,20 @@ def available_runs():
     return runs
 
 
-def load_model(name, seed, dev):
-    ck = torch.load(config.CHECKPOINT_DIR / f"{name}_s{seed}.pt", map_location="cpu", weights_only=False)
+def load_model(name, seed, dev, suffix=""):
+    ck = torch.load(config.CHECKPOINT_DIR / f"{name}_s{seed}{suffix}.pt", map_location="cpu", weights_only=False)
     model = build_model(name)
     model.load_state_dict(ck["state_dict"])
     return model.to(dev).eval(), ck
 
 
 # ---------------------------------------------------------------- шаг 1: вероятности
-def compute_probs(part="test", runs=None, log=print):
-    """Вероятности классов для всех чекпойнтов на части part; файлы probs/<модель>_s<seed>[_tta].npy."""
+def compute_probs(part="test", runs=None, log=print, suffix=""):
+    """Вероятности классов для всех чекпойнтов на части part; файлы probs/<модель>_s<seed><suffix>[_tta].npy.
+
+    suffix — опыт с объёмом данных (_f0010, _d4096, _e159 ...): сигналы test те же, что в основном
+    разбиении, поэтому входы берутся из основного кэша в его порядке (labels.npy общий).
+    """
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     split = load_split()
     pdir = out_dir(part) / "probs"
@@ -73,17 +77,17 @@ def compute_probs(part="test", runs=None, log=print):
         data = PartData(name, part, split, dev)
         log(f"[{name}] {part}: {len(data)} сигналов, загрузка {time.time() - t0:.0f} с")
         for seed in seeds:
-            model, ck = load_model(name, seed, dev)
+            model, ck = load_model(name, seed, dev, suffix)
             if [tuple(g[1]) for g in ck["groups"]] != [tuple(g[1]) for g in data.groups]:
                 raise RuntimeError(f"{name}_s{seed}: входы чекпойнта {ck['groups']} не совпадают с {data.groups}")
             for tta in (False, True):
                 t1 = time.time()
                 probs = predict(model, data, ck["norms"], dev, tta=tta).exp().cpu().numpy()
-                tag = f"{name}_s{seed}{'_tta' if tta else ''}"
+                tag = f"{name}_s{seed}{suffix}{'_tta' if tta else ''}"
                 np.save(pdir / f"{tag}.npy", probs.astype(np.float32))
                 acc = (probs.argmax(1) == data.y.cpu().numpy()).mean()
                 log(f"  {tag}: точность {acc * 100:.2f}%  ({time.time() - t1:.0f} с)")
-            meta["runs"][f"{name}_s{seed}"] = {"epoch": ck["epoch"], "val_acc": ck["val_acc"]}
+            meta["runs"][f"{name}_s{seed}{suffix}"] = {"epoch": ck["epoch"], "val_acc": ck["val_acc"]}
             del model
         del data
         torch.cuda.empty_cache()
@@ -329,4 +333,131 @@ def plots(res, od):
                  color=TEXT, fontsize=10, loc="left")
     fig.tight_layout()
     fig.savefig(od / "accuracy_by_class.png")
+    plt.close(fig)
+
+
+# ---------------------------------------------------------------- опыт с объёмом данных
+# Шаги по объёму train (seed 0): доля основного train (1024 сигнала на пару класс-SNR, из них 717 в train)
+# или расширенное разбиение — все 4096 на пару (3789 в train, в 5,28 раза больше; val и test те же).
+# "" — основная модель (100 %), её вероятности уже есть.
+DATA_STEPS = (("_f0010", "1 %", 0.01), ("_f0050", "5 %", 0.05), ("_f0200", "20 %", 0.2),
+              ("", "100 %", 1.0), ("_d4096", "4096 (×5,3)", 2364336 / 447408))
+DATA_MODELS = (config.IQ_MODEL, "fusion", "constellation", "spectrogram", "scalogram")
+DATA_CONTROL = ("constellation", "_e159")   # 159 эпох на 1024: столько же шагов, сколько у _d4096
+DATA_COMPARE = ((1, 3), (3, 4))              # пары шагов для критерия Мак-Немара: 5 % против 100 %, 100 % против 4096
+
+
+def data_size_runs():
+    """[(модель, суффикс)] — все чекпойнты опыта с объёмом данных, которые есть на диске (seed 0)."""
+    runs = [(n, suf) for n in DATA_MODELS for suf, _, _ in DATA_STEPS if suf]
+    runs.append(DATA_CONTROL)
+    return [(n, suf) for n, suf in runs if (config.CHECKPOINT_DIR / f"{n}_s0{suf}.pt").exists()]
+
+
+def analyze_data_size(part="test", log=print):
+    """Точность от объёма train (seed 0 + TTA, как и у одиночных опытов) -> data_size.md/.json/.png."""
+    od = out_dir(part)
+    pdir = od / "probs"
+    y, snr = np.load(pdir / "labels.npy"), np.load(pdir / "snrs.npy")
+    hi = snr >= HIGH_SNR
+
+    def get(name, suf, tta=True):
+        f = pdir / f"{name}_s0{suf}{'_tta' if tta else ''}.npy"
+        return np.load(f).argmax(1) if f.exists() else None
+
+    res = {"part": part, "steps": [s[1] for s in DATA_STEPS], "models": {}, "mcnemar": []}
+    rows = []
+    for name in DATA_MODELS:
+        preds = [get(name, suf) for suf, _, _ in DATA_STEPS]
+        r = {"tta": [metrics(p, y, snr) if p is not None else None for p in preds],
+             "no_tta": [metrics(p, y, snr) if p is not None else None
+                        for p in (get(name, suf, False) for suf, _, _ in DATA_STEPS)]}
+        res["models"][name] = r
+        for i, j in DATA_COMPARE:
+            if preds[i] is None or preds[j] is None:
+                continue
+            for subset, mask in (("all", np.ones_like(y, bool)), (f"snr_ge{HIGH_SNR}", hi)):
+                n_b, n_c, p = mcnemar(preds[j][mask] == y[mask], preds[i][mask] == y[mask])
+                rows.append({"model": name, "a": DATA_STEPS[j][1], "b": DATA_STEPS[i][1], "subset": subset,
+                             "only_a": n_b, "only_b": n_c,
+                             "diff_pp": float(((preds[j] == y)[mask].mean() - (preds[i] == y)[mask].mean()) * 100),
+                             "p": p})
+    name, suf = DATA_CONTROL
+    ctrl = get(name, suf)
+    if ctrl is not None:
+        res["control"] = {"model": name, "suffix": suf, "tta": metrics(ctrl, y, snr)}
+        for step in (3, 4):                    # контроль против 100 % (30 эпох) и против 4096
+            ref = get(name, DATA_STEPS[step][0])
+            for subset, mask in (("all", np.ones_like(y, bool)), (f"snr_ge{HIGH_SNR}", hi)):
+                n_b, n_c, p = mcnemar(ref[mask] == y[mask], ctrl[mask] == y[mask])
+                rows.append({"model": name, "a": DATA_STEPS[step][1], "b": f"100 %, {suf[2:]} эпох",
+                             "subset": subset, "only_a": n_b, "only_b": n_c,
+                             "diff_pp": float(((ref == y)[mask].mean() - (ctrl == y)[mask].mean()) * 100), "p": p})
+    for row, pa in zip(rows, holm([r["p"] for r in rows])):
+        row["p_holm"] = pa
+    res["mcnemar"] = rows
+    json.dump(res, open(od / "data_size.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    (od / "data_size.md").write_text(data_size_markdown(res), encoding="utf-8")
+    data_size_plot(res, od)
+    log(f"готово: {od / 'data_size.md'}")
+    return res
+
+
+def data_size_markdown(res):
+    steps = res["steps"]
+    L = [f"# Опыт с объёмом данных на {res['part']}: seed 0 + TTA", "",
+         "Доли — от основного train (1024 сигнала на пару класс-SNR, из них 717 в train, всего 447 408); "
+         "4096 — все сигналы датасета (3789 на пару в train, всего 2 364 336, в 5,3 раза больше). "
+         "Val и test во всех запусках одни и те же.", ""]
+    for key, title in (("acc", "Точность по всем SNR, %"), ("acc_snr_ge0", "Точность при SNR ≥ 0, %"),
+                       ("acc_snr_ge10", f"Точность при SNR ≥ +{HIGH_SNR}, %")):
+        L += [f"## {title}", "", "| Модель | " + " | ".join(steps) + " |", "|---|" + "---|" * len(steps)]
+        for n, r in res["models"].items():
+            L.append(f"| `{n}` | " + " | ".join(_pct(m[key]) if m else "—" for m in r["tta"]) + " |")
+        L.append("")
+    if "control" in res:
+        c = res["control"]["tta"]
+        L += ["## Контроль: больше шагов без новых данных", "",
+              f"`constellation`, 1024 на пару, {res['control']['suffix'][2:]} эпох: "
+              f"{_pct(c['acc'])} / {_pct(c['acc_snr_ge0'])} / {_pct(c['acc_snr_ge10'])} "
+              "(все / SNR ≥ 0 / SNR ≥ +10).", ""]
+    L += ["## Критерий Мак-Немара (точный, поправка Холма по всем строкам)", "",
+          "| Модель | Сигналы | A | B | только A | только B | A − B, п.п. | p (Холм) |",
+          "|---|---|---|---|---|---|---|---|"]
+    for c in res["mcnemar"]:
+        sub = "все" if c["subset"] == "all" else f"SNR ≥ +{HIGH_SNR}"
+        p = c["p_holm"]
+        ps = "< 1e-10" if p < 1e-10 else f"{p:.2g}".replace(".", ",")
+        diff = f"{c['diff_pp']:+.2f}".replace(".", ",")
+        L.append(f"| `{c['model']}` | {sub} | {c['a']} | {c['b']} | {c['only_a']} | {c['only_b']} | {diff} | {ps} |")
+    return "\n".join(L) + "\n"
+
+
+def data_size_plot(res, od):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    x = [s[2] for s in DATA_STEPS]
+    fig, axes = plt.subplots(1, 2, figsize=(11, 4.6), dpi=150, sharey=True)
+    for ax, key, title in ((axes[0], "acc", "все SNR"), (axes[1], "acc_snr_ge10", f"SNR ≥ +{HIGH_SNR} дБ")):
+        _style(ax)
+        for n, r in res["models"].items():
+            pts = [(xi, m[key] * 100) for xi, m in zip(x, r["tta"]) if m]
+            ref = n == config.IQ_MODEL
+            ax.plot(*zip(*pts), color=COLORS[n], linewidth=2, linestyle="--" if ref else "-",
+                    marker="o", markersize=4, label=f"{n} (эталон, I/Q)" if ref else n)
+        if "control" in res:
+            ax.plot([1.0], [res["control"]["tta"][key] * 100], marker="x", markersize=8, color=COLORS["constellation"],
+                    linestyle="none", label="constellation, 159 эпох")
+        ax.set_xscale("log")
+        ax.set_xticks(x, [s[1] for s in DATA_STEPS], fontsize=8)
+        ax.minorticks_off()
+        ax.set_xlabel("Объём train (от основного: 717 сигналов на пару класс-SNR)", color=TEXT)
+        ax.set_title(f"Точность, {title}", color=TEXT, fontsize=11, loc="left")
+        ax.set_ylim(0, 100)
+    axes[0].set_ylabel("Точность на test, %", color=TEXT)
+    axes[1].legend(frameon=False, fontsize=8, loc="lower right")
+    fig.tight_layout()
+    fig.savefig(od / "data_size.png")
     plt.close(fig)

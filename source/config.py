@@ -32,6 +32,19 @@ SAMPLES_PER_CELL = 1024             # сигналов на пару (класс
 SPLIT_FRACTIONS = (0.70, 0.15, 0.15)  # train / val / test
 SEED = 42
 
+# Опыт с объёмом данных (14 декабря): вариант «4096» — все сигналы датасета (4096 на пару);
+# val и test — те же сигналы, что в основном разбиении, остальные (~3789 на пару) — train.
+# Своё разбиение и кэш; запуски получают суффикс _d4096. Включается use_data("4096").
+DATA_VARIANTS = ("1024", "4096")
+DATA_4096_SPLIT = DATA_DIR / "splits" / "split_4096.npz"
+DATA_4096_CACHE = DATA_DIR / "cache_4096"
+DATA = "1024"           # текущий вариант; менять только через use_data
+RUN_SUFFIX = ""         # добавляется к имени запуска (чекпойнт, история)
+
+# Малые доли train: «эпоха» — не меньше этой доли полного train (выборка повторяется),
+# чтобы при 1 % и 5 % шагов было не в 20–100 раз меньше, а проверок на val — не больше.
+SMALL_FRACTION_EPOCH = 0.2
+
 # ---------------------------------------------------------------- изображения
 IMG_SIZE = 64
 REPRESENTATIONS = ("spectrogram", "scalogram", "constellation")  # основные
@@ -114,3 +127,22 @@ BN_RECAL_BATCHES = 50           # пакетов train для пересчёта
 FUSION_HEAD_EPOCHS = 3          # сначала учится только голова, ветви заморожены
 FUSION_FULL_EPOCHS = 10         # затем вся сеть
 FUSION_LR = 3e-4
+
+
+# ---------------------------------------------------------------- выбор варианта данных
+_DEFAULT_PATHS = {"SPLIT_FILE": SPLIT_FILE, "CACHE_DIR": CACHE_DIR, "IQ_CACHE": IQ_CACHE}
+
+
+def use_data(variant):
+    """Переключает разбиение, кэш и суффикс запусков: '1024' (основной) или '4096'."""
+    global SPLIT_FILE, CACHE_DIR, IQ_CACHE, DATA, RUN_SUFFIX
+    if variant not in DATA_VARIANTS:
+        raise ValueError(f"вариант данных {variant!r}, допустимы {DATA_VARIANTS}")
+    if variant == "1024":
+        SPLIT_FILE, CACHE_DIR, IQ_CACHE = (_DEFAULT_PATHS[k] for k in ("SPLIT_FILE", "CACHE_DIR", "IQ_CACHE"))
+        RUN_SUFFIX = ""
+    else:
+        SPLIT_FILE, CACHE_DIR = DATA_4096_SPLIT, DATA_4096_CACHE
+        IQ_CACHE = DATA_4096_CACHE / "iq_raw.npy"
+        RUN_SUFFIX = "_d4096"
+    DATA = variant
